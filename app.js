@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -143,6 +143,11 @@ function applyTheme(pref) {
   try { localStorage.setItem('theme', pref); } catch { /* rien */ }
   // En mode « auto », on force l'attribut selon le téléphone pour que les icônes suivent
   $('meta[name="theme-color"]').setAttribute('content', isDark() ? '#14100D' : '#D6CDC0');
+  const tb = $('#theme-btn');
+  if (tb) {
+    tb.dataset.dark = String(isDark());
+    tb.setAttribute('aria-label', isDark() ? 'Passer en mode clair' : 'Passer en mode sombre');
+  }
   renderThemeSeg();
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyTheme(themePref()));
@@ -206,6 +211,8 @@ function renderStatus() {
   else if (!S.synced) { state = 'offline'; text = 'Connexion…'; }
   else { state = 'ok'; text = S.lastSaved ? `Sauvegardé à ${fTime.format(S.lastSaved)}` : 'À jour'; }
   el.dataset.state = state;
+  el.dataset.net = S.online ? 'on' : 'off';
+  el.setAttribute('aria-label', `${S.online ? 'En ligne' : 'Hors ligne'}. ${text}. Toucher pour le détail.`);
   $('#status-text').textContent = text;
 }
 function statusDetails() {
@@ -2415,6 +2422,8 @@ function bindUi() {
     }, { passive: true });
   }
 
+  // Bouton du haut : bascule clair / sombre (le réglage « comme le téléphone » reste dans Réglages)
+  $('#theme-btn').addEventListener('click', () => applyTheme(isDark() ? 'light' : 'dark'));
   $('#theme-auto').addEventListener('change', (e) => applyTheme(e.target.checked ? 'auto' : (isDark() ? 'dark' : 'light')));
   document.querySelectorAll('[data-theme-choice]').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.themeChoice)));
   $('#password-btn').addEventListener('click', openPassword);
