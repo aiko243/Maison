@@ -2,13 +2,13 @@
 // Il ne garde QUE le code de l'app (pages, styles, scripts), jamais vos données.
 // Vos données sont gérées à part par Firebase : une mise à jour de l'app ne peut pas les effacer.
 
-const VERSION = 'maison-3.0.0';
+const VERSION = 'maison-3.0.1';
 const SHELL = [
   './',
   './index.html',
-  './style.css?v=3.0.0',
-  './app.js?v=3.0.0',
-  './theme-init.js?v=3.0.0',
+  './style.css?v=3.0.1',
+  './app.js?v=3.0.1',
+  './theme-init.js?v=3.0.1',
   './firebase-config.js',
   './manifest.webmanifest',
   './icons/icon.svg',
