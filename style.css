@@ -97,7 +97,7 @@ code { font-size: .9em; }
 }
 /* Le signet en tissu, comme dans un vrai agenda */
 .page::before {
-  content: ''; position: absolute; top: 0; right: 64px; width: 11px; height: 58px;
+  content: ''; position: absolute; top: 0; right: 112px; width: 11px; height: 58px;
   background: var(--accent); opacity: .85;
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
 }
@@ -124,15 +124,29 @@ code { font-size: .9em; }
 /* Haut de page : état de sauvegarde et réglages */
 .topbar { display: flex; align-items: center; justify-content: space-between; margin: 0 -12px 0 -6px; }
 .status {
-  display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 6px;
+  display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px; min-width: 0;
   background: none; border: none;
   font-family: var(--sans); font-size: 12px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
 }
-.status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
-.status[data-state="ok"] .dot { background: var(--ok); }
-.status[data-state="pending"] .dot { background: var(--warn); }
-.status[data-state="error"] .dot { background: var(--late); }
-.status[data-state="error"] { color: var(--late); }
+/* Deux petits pictos : la connexion (wi-fi) et la sauvegarde (nuage) */
+.ind { display: inline-flex; align-items: center; }
+.ind svg { display: none; }
+.status[data-net="on"] .i-wifi, .status[data-net="off"] .i-wifi-off { display: block; }
+.status[data-net="on"] .ind-net { color: var(--ink); }
+.status[data-net="off"] .ind-net { color: var(--late); }
+.status[data-state="ok"] .i-ok, .status[data-state="pending"] .i-pending,
+.status[data-state="error"] .i-error, .status[data-state="offline"] .i-offline { display: block; }
+.status[data-state="ok"] .ind-save { color: var(--ok); }
+.status[data-state="pending"] .ind-save { color: var(--warn); animation: breathe 1.4s ease-in-out infinite; }
+.status[data-state="error"] .ind-save, .status[data-state="error"] { color: var(--late); }
+.status[data-state="offline"] .ind-save { color: var(--faint); }
+@keyframes breathe { 50% { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .status .ind-save { animation: none !important; } }
+.topbar .spacer { flex: 1; }
+/* Bouton clair / sombre : la lune en clair, le soleil en sombre */
+.theme-btn .i-sun { display: none; }
+.theme-btn[data-dark="true"] .i-moon { display: none; }
+.theme-btn[data-dark="true"] .i-sun { display: block; }
 
 .icon-btn {
   width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center;

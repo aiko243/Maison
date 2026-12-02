@@ -67,7 +67,7 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 | **Fichier sur l'appareil** | *⋯ → Télécharger une copie* : un fichier `.json` à garder dans Fichiers, Drive, etc. Indispensable en cas de problème avec le compte Firebase lui-même. Conseil : une fois par mois. |
 | **Restaurer** | *⋯ → Copies en ligne → Restaurer*, ou *Importer un fichier*. Avant chaque restauration, une copie de l'état actuel est faite automatiquement : on peut toujours revenir en arrière. |
 
-**Indicateur en haut de l'écran** (touchez-le pour le détail) :
+**En haut de l'écran** : le wi-fi (connexion), le nuage (sauvegarde) et la lune / le soleil pour passer en sombre ou en clair. Touchez le wi-fi ou le nuage pour le détail :
 - 🟢 *Sauvegardé à 19:24* — tout est en ligne
 - 🟠 *Enregistrement…* / *Hors ligne · en attente d'envoi* — gardé sur le téléphone, partira tout seul
 - ⚪ *Hors ligne* — rien en attente
