@@ -156,6 +156,43 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
+    // ---- Budget : revenus, charges fixes, enveloppe courses (un seul document) ----
+    match /budget/{docId} {
+      allow read: if isMember();
+      allow create, update: if isMember() && docId == 'settings' && validBudget(request.resource.data);
+      allow delete: if false;
+    }
+    function validBudget(d) {
+      return d.keys().hasOnly(['incomes', 'fixed', 'groceries', 'updatedAt', 'updatedBy'])
+        && (!('incomes' in d) || (d.incomes is map && d.incomes.size() <= 2 && d.incomes.keys().hasOnly(uids())))
+        && (!('fixed' in d) || (d.fixed is list && d.fixed.size() <= 40))
+        && (!('groceries' in d) || (d.groceries is int && d.groceries >= 0 && d.groceries <= 100000000))
+        && d.updatedBy == request.auth.uid
+        && d.updatedAt == request.time;
+    }
+
+    // ---- Dépenses ponctuelles ----
+    match /spends/{spendId} {
+      allow read: if isMember();
+      allow create, update: if isMember() && validSpend(request.resource.data);
+      // Aucun effacement définitif : une dépense retirée est seulement masquée
+      allow delete: if false;
+    }
+    function validSpend(d) {
+      return d.keys().hasAll(['label', 'amount', 'date', 'deleted', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
+        && d.keys().hasOnly(['label', 'amount', 'date', 'deleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
+        && d.label is string && d.label.size() > 0 && d.label.size() <= 40
+        && d.amount is int && d.amount > 0 && d.amount <= 100000000
+        && isDay(d.date)
+        && d.deleted is bool
+        && (!('deletedAt' in d) || d.deletedAt is number)
+        && d.createdBy in uids()
+        && d.createdAt is number
+        && d.updatedBy == request.auth.uid
+        && d.updatedAt == request.time
+        && d.v is int;
+    }
+
     // ---- Copies de sauvegarde ----
     match /backups/{backupId} {
       allow read: if isMember();

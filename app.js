@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -71,6 +71,9 @@ const S = {
   editing: null,        // tâche en cours de modification
   lastBackupAt: null,
   secrets: new Map(),   // mes éléments privés : id de la tâche -> { title, comment }
+  budget: null,         // revenus, charges fixes, enveloppe courses
+  spends: new Map(),    // dépenses ponctuelles
+  budgetMonth: null,    // mois affiché dans le budget
 };
 let auth, db;
 let unsubs = [];
@@ -258,7 +261,7 @@ function start() {
 
 function onLogout() {
   unsubs.forEach((u) => u()); unsubs = [];
-  Object.assign(S, { uid: null, members: {}, membersReady: false, tasks: new Map(), notes: new Map(), shopping: new Map(), stores: null, actions: null, pend: {}, synced: false, lastBackupAt: null, view: 'home', secrets: new Map(), filter: 'all' });
+  Object.assign(S, { uid: null, members: {}, membersReady: false, tasks: new Map(), notes: new Map(), shopping: new Map(), stores: null, actions: null, pend: {}, synced: false, lastBackupAt: null, view: 'home', secrets: new Map(), filter: 'all', budget: null, spends: new Map(), budgetMonth: null });
   mainStarted = false;
   $('#login-password').value = '';
   show('login');
@@ -411,6 +414,24 @@ function enterMain() {
       S.secrets = new Map(snap.docs.map((d) => [d.id, d.data()]));
       onMeta('secrets', snap.metadata);
       renderView();
+      renderStatus();
+    },
+    softListenError,
+  ));
+  // Budget : un document de réglages, et les dépenses ponctuelles
+  unsubs.push(onSnapshot(doc(db, 'budget', 'settings'), { includeMetadataChanges: true }, (snap) => {
+    S.budget = snap.exists() ? snap.data() : {};
+    onMeta('budget', snap.metadata);
+    if (S.view === 'budget') renderBudgetSafe();
+    renderStatus();
+  }, softListenError));
+  unsubs.push(onSnapshot(
+    query(collection(db, 'spends'), where('deleted', '==', false)),
+    { includeMetadataChanges: true },
+    (snap) => {
+      S.spends = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
+      onMeta('spends', snap.metadata);
+      if (S.view === 'budget') renderBudgetSafe();
       renderStatus();
     },
     softListenError,
@@ -1365,11 +1386,190 @@ function renderHome() {
   $('#home').replaceChildren(head, greet, myDay, otherBlock, recap, reminderBlock, notesBlock);
 }
 
-function renderBudget() {
-  $('#budget').replaceChildren(
-    pageTitle('Budget'),
-    h('p', { class: 'soon', text: 'Cette page arrive bientôt. En attendant, les échéances (loyer, factures…) peuvent aller dans le calendrier, catégorie Budget.' }));
+// ---------- Budget : partage au prorata des revenus ----------
+// Les montants sont gardés en centimes (nombres entiers) pour éviter les erreurs d'arrondi.
+const fEur = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const fEurC = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const eur = (c) => (c % 100 ? fEurC : fEur).format(c / 100);
+function parseEur(v) {
+  const t = String(v || '').replace(/\s|€/g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const c = Math.round(Number(t) * 100);
+  return c <= 100000000 ? c : null;
 }
+const toInput = (c) => (Number.isInteger(c) && c > 0 ? String(c / 100).replace('.', ',') : '');
+const cents = (x) => (Number.isInteger(x) && x >= 0 ? x : 0);
+const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+
+function saveBudget(fields) {
+  S.budget = { ...(S.budget || {}), ...fields };
+  track(setDoc(doc(db, 'budget', 'settings'), { ...fields, updatedAt: serverTimestamp(), updatedBy: S.uid }, { merge: true }));
+}
+
+// Pendant qu'on tape un montant, on ne redessine pas la page sous ses doigts
+let budgetDirty = false;
+function renderBudgetSafe() {
+  if ($('#budget').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') { budgetDirty = true; return; }
+  renderBudget();
+}
+
+function moneyInput(value, label, onSave) {
+  return h('input', {
+    type: 'text', inputmode: 'decimal', class: 'money-in', value: toInput(value), placeholder: '0', 'aria-label': label,
+    enterkeyhint: 'done', autocomplete: 'off',
+    onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+    onchange: (e) => {
+      const c = e.target.value.trim() === '' ? 0 : parseEur(e.target.value);
+      if (c === null) { toast('Montant non compris : écris par exemple 1250 ou 12,50.'); e.target.value = toInput(value); return; }
+      onSave(c);
+    },
+    onblur: () => { if (budgetDirty) { budgetDirty = false; setTimeout(renderBudget, 0); } },
+  });
+}
+
+function renderBudget() {
+  if (!S.budgetMonth) S.budgetMonth = firstOfMonth(new Date());
+  const B = S.budget || {};
+  const uids = orderedUids();
+  const incomes = B.incomes && typeof B.incomes === 'object' ? B.incomes : {};
+  const fixed = Array.isArray(B.fixed) ? B.fixed.filter((f) => f && typeof f.label === 'string') : [];
+  const groceries = cents(B.groceries);
+  const mk = monthKey(S.budgetMonth);
+  const spends = [...S.spends.values()].filter((x) => typeof x.date === 'string' && x.date.startsWith(mk))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || 0) - (b.createdAt || 0)));
+
+  const sumFixed = fixed.reduce((n, f) => n + cents(f.amount), 0);
+  const sumSpends = spends.reduce((n, x) => n + cents(x.amount), 0);
+  const base = sumFixed + groceries;
+  const total = base + sumSpends;
+  const revenue = uids.reduce((n, u) => n + cents(incomes[u]), 0);
+  const ready = uids.length === 2 && uids.every((u) => cents(incomes[u]) > 0);
+
+  // Part de chacun : le même pourcentage de son salaire. Le second prend le reste, pour tomber juste.
+  const share = (amount) => {
+    if (!ready) return {};
+    const first = Math.round((amount * cents(incomes[uids[0]])) / revenue);
+    return { [uids[0]]: first, [uids[1]]: amount - first };
+  };
+  const partBase = share(base), partSp = share(sumSpends);
+
+  // --- Le résultat du mois ---
+  const isNow = mk === monthKey(new Date());
+  const monthNav = h('div', { class: 'navrow budget-nav' },
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Mois précédent', onclick: () => { S.budgetMonth = addMonths(S.budgetMonth, -1); renderBudget(); } }, chevron('M15 5l-7 7 7 7')),
+    h('span', { class: 'period', text: fMonthOnly.format(S.budgetMonth) }),
+    h('span', { class: 'navline', 'aria-hidden': 'true' }),
+    h('span', { class: 'label muted', text: S.budgetMonth.getFullYear() }),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Mois suivant', onclick: () => { S.budgetMonth = addMonths(S.budgetMonth, 1); renderBudget(); } }, chevron('M9 5l7 7-7 7')));
+
+  let result;
+  if (!ready) {
+    result = h('p', { class: 'empty', text: 'Renseignez vos deux revenus plus bas : le partage se calcule tout seul.' });
+  } else {
+    result = h('div', { class: 'split' }, uids.map((u) => {
+      const inc = cents(incomes[u]);
+      const pay = (partBase[u] || 0) + (partSp[u] || 0);
+      const pct = Math.round((inc / revenue) * 1000) / 10;
+      return h('div', { class: 'split-col' },
+        h('div', { class: 'split-who' }, h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }), h('span', { text: nameOf(u) }), h('span', { class: 'split-pct', text: `${String(pct).replace('.', ',')} %` })),
+        h('p', { class: 'split-pay' }, h('span', { class: 'label soft', text: 'vire' }), h('b', { text: eur(pay) })),
+        sumSpends ? h('p', { class: 'split-detail', text: `${eur(partBase[u] || 0)} habituels + ${eur(partSp[u] || 0)} de ponctuel` }) : null,
+        h('p', { class: 'split-left', text: `il lui reste ${eur(inc - pay)}` }));
+    }));
+  }
+  const summary = h('section', { class: 'block' },
+    h('div', { class: 'block-head' }, h('h2', { class: 'label', text: isNow ? 'Ce mois-ci' : 'Ce mois-là' }), h('span', { class: 'count', text: `${eur(total)} au total` })),
+    result,
+    h('p', { class: 'budget-note', text: `Charges fixes ${eur(sumFixed)} · courses ${eur(groceries)} · ponctuel ${eur(sumSpends)}. Chacun participe avec le même pourcentage de son salaire.` }));
+
+  // --- Revenus ---
+  const incomeBlock = block('Revenus nets par mois', null,
+    h('ul', { class: 'rows' }, uids.map((u) => h('li', { class: 'row simple money-row' },
+      h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }),
+      h('span', { class: 'row-title', text: u === S.uid ? `${nameOf(u)} (toi)` : nameOf(u) }),
+      moneyInput(incomes[u], `Revenu de ${nameOf(u)}`, (c) => saveBudget({ incomes: { ...incomes, [u]: c } })),
+      h('span', { class: 'eur', text: '€' })))));
+
+  // --- Charges fixes ---
+  const saveFixed = (list) => saveBudget({ fixed: list.slice(0, 40) });
+  const fixedBlock = block('Charges fixes', h('span', { class: 'count', text: eur(sumFixed) }),
+    fixed.length ? h('ul', { class: 'rows' }, fixed.map((f, i) => h('li', { class: 'row simple money-row' },
+      h('input', {
+        type: 'text', class: 'label-in', value: f.label, maxlength: 40, 'aria-label': 'Nom de la charge',
+        onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+        onchange: (e) => { const v = e.target.value.trim(); if (v) saveFixed(fixed.map((x, j) => (j === i ? { ...x, label: v } : x))); },
+      }),
+      moneyInput(f.amount, `Montant de ${f.label}`, (c) => saveFixed(fixed.map((x, j) => (j === i ? { ...x, amount: c } : x)))),
+      h('span', { class: 'eur', text: '€' }),
+      h('button', {
+        type: 'button', class: 'icon-btn small danger', 'aria-label': `Retirer ${f.label}`,
+        onclick: () => {
+          saveFixed(fixed.filter((_, j) => j !== i));
+          toast(`${f.label} retiré`, { label: 'Annuler', run: () => saveFixed(fixed) });
+        },
+      }, crossIcon())))) : null,
+    addForm('Ex. Loyer', (label, amount) => saveFixed([...fixed, { id: `f${Date.now().toString(36)}`, label, amount }])));
+
+  // --- Courses ---
+  const groceriesBlock = block('Courses du mois', null,
+    h('ul', { class: 'rows' }, h('li', { class: 'row simple money-row' },
+      h('span', { class: 'row-title', text: 'Enveloppe courses' }),
+      moneyInput(groceries, 'Enveloppe courses du mois', (c) => saveBudget({ groceries: c })),
+      h('span', { class: 'eur', text: '€' }))));
+
+  // --- Dépenses ponctuelles du mois ---
+  const spendsBlock = block(`Ponctuel en ${fMonthOnly.format(S.budgetMonth)}`, h('span', { class: 'count', text: eur(sumSpends) }),
+    spends.length ? h('ul', { class: 'rows' }, spends.map((x) => h('li', { class: 'row simple money-row' },
+      h('span', { class: 'row-title' }, x.label, h('span', { class: 'row-meta', text: ` · ${fDayMonth.format(parseYmd(x.date))}` })),
+      h('span', { class: 'money', text: eur(cents(x.amount)) }),
+      h('button', { type: 'button', class: 'icon-btn small danger', 'aria-label': `Retirer ${x.label}`, onclick: () => removeSpend(x) }, crossIcon())))) : null,
+    addForm('Ex. Restaurant', (label, amount) => {
+      const day = isNow ? ymd(new Date()) : ymd(S.budgetMonth);
+      track(setDoc(doc(collection(db, 'spends')), {
+        label, amount, date: day, deleted: false,
+        createdBy: S.uid, createdAt: Date.now(), updatedAt: serverTimestamp(), updatedBy: S.uid, v: DATA_VERSION,
+      }));
+    }));
+
+  $('#budget').replaceChildren(pageTitle('Budget'), monthNav, summary, incomeBlock, fixedBlock, groceriesBlock, spendsBlock);
+}
+
+function addForm(placeholder, onAdd) {
+  return h('form', { class: 'quick-add money-add', onsubmit: (e) => {
+    e.preventDefault();
+    const [lab, amt] = e.target.querySelectorAll('input');
+    const label = lab.value.trim().slice(0, 40);
+    const amount = parseEur(amt.value);
+    if (!label) { lab.focus(); return; }
+    if (!amount) { toast('Indique un montant, par exemple 45 ou 12,50.'); amt.focus(); return; }
+    onAdd(label, amount);
+    lab.value = ''; amt.value = '';
+    lab.focus();
+  } },
+  h('input', { type: 'text', maxlength: 40, placeholder, 'aria-label': 'Nom', autocomplete: 'off', enterkeyhint: 'next' }),
+  h('input', { type: 'text', inputmode: 'decimal', class: 'money-in', placeholder: '0', 'aria-label': 'Montant en euros', autocomplete: 'off', enterkeyhint: 'done' }),
+  h('span', { class: 'eur', text: '€' }),
+  h('button', { type: 'submit', class: 'icon-btn', 'aria-label': 'Ajouter' }, plusIcon()));
+}
+
+function removeSpend(x) {
+  track(updateDoc(doc(db, 'spends', x.id), { deleted: true, deletedAt: Date.now(), updatedAt: serverTimestamp(), updatedBy: S.uid }));
+  toast(`${x.label} retiré`, {
+    label: 'Annuler',
+    run: () => track(updateDoc(doc(db, 'spends', x.id), { deleted: false, deletedAt: deleteField(), updatedAt: serverTimestamp(), updatedBy: S.uid })),
+  });
+}
+
+function chevron(d) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '18'); svg.setAttribute('height', '18'); svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '1.5');
+  svg.append(p);
+  return svg;
+}
+function crossIcon() { return chevron('M7 7l10 10M17 7L7 17'); }
 
 function pageTitle(text) {
   return h('div', { class: 'page-title' }, h('h1', { text }), h('span', { class: 'navline', 'aria-hidden': 'true' }));
@@ -1674,11 +1874,16 @@ async function collectData(fromServer) {
   // Les listes ajoutées après la version 1 sont lues « au mieux » : si les règles de sécurité
   // n'ont pas encore été mises à jour, la copie des tâches se fait quand même.
   const optional = (p) => p.catch(() => ({ forEach() {} }));
-  const [ts, ms, ns, cs, ss] = await Promise.all([
+  const [ts, ms, ns, cs, ss, bs, ps] = await Promise.all([
     get(collection(db, 'tasks')), get(collection(db, 'members')),
     optional(get(collection(db, 'notes'))), optional(get(collection(db, 'config'))),
     optional(get(collection(db, 'shopping'))),
+    optional(get(collection(db, 'budget'))), optional(get(collection(db, 'spends'))),
   ]);
+  let budget = null;
+  bs.forEach((d) => { if (d.id === 'settings') budget = plain(d.data()); });
+  const spends = {};
+  ps.forEach((d) => { spends[d.id] = plain(d.data()); });
   const shopping = {};
   ss.forEach((d) => { shopping[d.id] = plain(d.data()); });
   let storesList = null;
@@ -1693,7 +1898,7 @@ async function collectData(fromServer) {
     if (d.id === 'actions' && Array.isArray(d.data().items)) actionsList = d.data().items;
     if (d.id === 'stores' && Array.isArray(d.data().items)) storesList = d.data().items;
   });
-  return { app: 'maison', format: 3, dataVersion: DATA_VERSION, exportedAt: new Date().toISOString(), members, tasks, notes, actions: actionsList, shopping, stores: storesList };
+  return { app: 'maison', format: 3, dataVersion: DATA_VERSION, exportedAt: new Date().toISOString(), members, tasks, notes, actions: actionsList, shopping, stores: storesList, budget, spends };
 }
 
 // Mes éléments privés (titre et commentaire). Ils ne vont jamais dans les copies partagées.
@@ -1851,6 +2056,27 @@ function cleanNote(n, validUids) {
   return out;
 }
 
+function cleanBudget(x, validUids) {
+  if (!x || typeof x !== 'object') return null;
+  const ok = (c) => Number.isInteger(c) && c >= 0 && c <= 100000000;
+  const incomes = {};
+  if (x.incomes && typeof x.incomes === 'object') for (const u of validUids) if (ok(x.incomes[u])) incomes[u] = x.incomes[u];
+  const fixed = (Array.isArray(x.fixed) ? x.fixed : [])
+    .filter((f) => f && typeof f.label === 'string' && f.label.trim() && ok(f.amount))
+    .slice(0, 40).map((f, i) => ({ id: typeof f.id === 'string' ? f.id.slice(0, 20) : `f${i}`, label: f.label.trim().slice(0, 40), amount: f.amount }));
+  return { incomes, fixed, groceries: ok(x.groceries) ? x.groceries : 0 };
+}
+function cleanSpend(x, validUids) {
+  if (!x || typeof x.label !== 'string' || !x.label.trim() || !Number.isInteger(x.amount) || x.amount <= 0 || x.amount > 100000000) return null;
+  if (typeof x.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.date)) return null;
+  return {
+    label: x.label.trim().slice(0, 40), amount: x.amount, date: x.date, deleted: !!x.deleted,
+    createdBy: validUids.includes(x.createdBy) ? x.createdBy : S.uid,
+    createdAt: typeof x.createdAt === 'number' ? x.createdAt : Date.now(),
+    v: DATA_VERSION,
+  };
+}
+
 function cleanItem(it, validUids) {
   if (!it || typeof it.text !== 'string' || !it.text.trim()) return null;
   const out = {
@@ -1967,6 +2193,21 @@ async function restoreFrom(data, label, backupId) {
     if (storesClean) ops.push((b) => b.set(doc(db, 'config', 'stores'), { items: storesClean, updatedAt: serverTimestamp(), updatedBy: S.uid }));
     const acts = cleanActions(data.actions);
     if (acts) ops.push((b) => b.set(doc(db, 'config', 'actions'), { items: acts, updatedAt: serverTimestamp(), updatedBy: S.uid }));
+    // Budget : réglages et dépenses ponctuelles
+    const bud = cleanBudget(data.budget, validUids);
+    if (bud) ops.push((b) => b.set(doc(db, 'budget', 'settings'), { ...bud, updatedAt: serverTimestamp(), updatedBy: S.uid }));
+    if (data.spends && typeof data.spends === 'object') {
+      const keepSp = new Set();
+      for (const [id, x] of Object.entries(data.spends)) {
+        const clean = cleanSpend(x, validUids);
+        if (!clean || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) continue;
+        keepSp.add(id);
+        ops.push((b) => b.set(doc(db, 'spends', id), { ...clean, updatedAt: serverTimestamp(), updatedBy: S.uid }));
+      }
+      for (const [id, x] of Object.entries(current.spends || {})) {
+        if (!keepSp.has(id) && !x.deleted) ops.push((b) => b.update(doc(db, 'spends', id), { deleted: true, deletedAt: Date.now(), updatedAt: serverTimestamp(), updatedBy: S.uid }));
+      }
+    }
     for (let i = 0; i < ops.length; i += 400) {
       const b = writeBatch(db);
       ops.slice(i, i + 400).forEach((f) => f(b));

@@ -342,6 +342,31 @@ code { font-size: .9em; }
 
 /* ---------- Budget ---------- */
 .soon { margin-top: 20px; font-style: italic; color: var(--muted); }
+.budget-nav { margin-top: 6px; }
+.split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; padding: 14px 0 4px; }
+.split-col + .split-col { padding-left: 18px; border-left: 1px solid var(--rule); }
+.split-who { display: flex; align-items: center; gap: 7px; font-size: 17px; }
+.split-pct { margin-left: auto; font-family: var(--sans); font-size: 14px; color: var(--muted); }
+.split-pay { margin: 10px 0 0; display: flex; align-items: baseline; gap: 8px; }
+.split-pay b { font-family: var(--sans); font-size: 30px; font-weight: 500; color: var(--accent); font-variant-numeric: tabular-nums; }
+.split-detail { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.split-left { margin: 6px 0 0; font-style: italic; font-size: 15px; }
+.budget-note { margin: 10px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.money-row { gap: 8px; }
+.money-row .row-title { flex: 1; min-width: 0; }
+.money-row .row-meta { text-transform: none; letter-spacing: .04em; font-size: 12px; }
+.money-in {
+  width: 92px; height: 40px; padding: 0 2px; text-align: right;
+  background: none; border: none; border-bottom: 1px dotted var(--faint); outline: none;
+  font-family: var(--sans); font-size: 18px; color: var(--ink); font-variant-numeric: tabular-nums;
+}
+.money-in:focus { border-bottom: 1.5px solid var(--ink); }
+.label-in { flex: 1; min-width: 0; height: 40px; padding: 0; background: none; border: none; outline: none; font-size: 17px; }
+.eur { font-family: var(--sans); font-size: 15px; color: var(--muted); }
+.money { font-family: var(--sans); font-size: 17px; font-variant-numeric: tabular-nums; }
+.money-add input:first-child { flex: 1; }
+.money-add .money-in { flex: 0 0 auto; }
+@media (max-width: 380px) { .split-pay b { font-size: 24px; } }
 
 /* ---------- Bouton Ajouter ---------- */
 .fab {
