@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.0.1';
+const APP_VERSION = '3.1.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -807,7 +807,7 @@ function taskRow(t, ds, opts = {}) {
     }),
     h('button', { type: 'button', class: 'row-main', onclick: () => openOrExplain(t) },
       h('span', { class: 'row-title' }, title, isPrivate(t) && !other ? lockIcon() : null),
-      h('span', { class: 'row-meta' }, catLabel(catOf(t)),
+      h('span', { class: 'row-meta' }, h('span', { class: 'cat', vars: { '--cc': `var(--c-${catOf(t)})` }, text: catLabel(catOf(t)) }),
         freqOf(t) ? ` · ${repeatLabel(freqOf(t), t.date).toLowerCase()}` : '',
         opts.late ? h('span', { class: 'late', text: ` · ${opts.late}` }) : null),
       comment ? h('span', { class: 'row-comment', text: comment }) : null),

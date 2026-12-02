@@ -1,7 +1,7 @@
 /* Maison — carnet sobre : papier, lignes, encre brune */
 
-@font-face { font-family: 'Newsreader'; src: url('fonts/newsreader.woff') format('woff'); font-weight: 400 600; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Newsreader'; src: url('fonts/newsreader-italic.woff') format('woff'); font-weight: 400 500; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Literata'; src: url('fonts/literata.woff') format('woff'); font-weight: 400 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Literata'; src: url('fonts/literata-italic.woff') format('woff'); font-weight: 400 500; font-style: italic; font-display: swap; }
 @font-face { font-family: 'Barlow SC'; src: url('fonts/barlow-sc-regular.woff') format('woff'); font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Barlow SC'; src: url('fonts/barlow-sc-medium.woff') format('woff'); font-weight: 500; font-display: swap; }
 @font-face { font-family: 'Barlow SC'; src: url('fonts/barlow-sc-semibold.woff') format('woff'); font-weight: 600; font-display: swap; }
@@ -23,9 +23,11 @@
   --warn: #b07a2a;
   --late: #9a3f22;
   --tab: #ebe3d6;
-  --serif: 'Newsreader', 'Iowan Old Style', Charter, Georgia, 'Times New Roman', serif;
+  --serif: 'Literata', 'Iowan Old Style', Charter, Georgia, 'Times New Roman', serif;
   --sans: 'Barlow SC', 'Avenir Next Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif;
   --tabs-w: 36px;
+  /* Une couleur douce par catégorie, pour le petit intitulé sous chaque ligne */
+  --c-menage: #5F7A55; --c-rdv: #3F5F7A; --c-admin: #6B5B8A; --c-budget: #8F5A22; --c-sport: #456F6A; --c-courses: #8A4B3C;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -33,6 +35,7 @@
     --bg: #14100d; --paper: #211b16; --card: #261f1a; --ink: #eee4d6; --strong: #8e7f70; --muted: #ab9b8b;
     --faint: #66584b; --rule: #3b3129; --sel: rgba(238, 228, 214, .07); --shade: rgba(0, 0, 0, .45);
     --scrim: rgba(0, 0, 0, .6); --accent: #c48a5c; --ok: #79b98a; --warn: #d9a45a; --late: #e08a6a; --tab: #2c241e;
+    --c-menage: #9CBF8F; --c-rdv: #8FB0CF; --c-admin: #B2A3D1; --c-budget: #D9A06A; --c-sport: #8CC0BA; --c-courses: #D99A88;
     color-scheme: dark;
   }
 }
@@ -40,6 +43,7 @@
   --bg: #14100d; --paper: #211b16; --card: #261f1a; --ink: #eee4d6; --strong: #8e7f70; --muted: #ab9b8b;
   --faint: #66584b; --rule: #3b3129; --sel: rgba(238, 228, 214, .07); --shade: rgba(0, 0, 0, .45);
   --scrim: rgba(0, 0, 0, .6); --accent: #c48a5c; --ok: #79b98a; --warn: #d9a45a; --late: #e08a6a; --tab: #2c241e;
+  --c-menage: #9CBF8F; --c-rdv: #8FB0CF; --c-admin: #B2A3D1; --c-budget: #D9A06A; --c-sport: #8CC0BA; --c-courses: #D99A88;
   color-scheme: dark;
 }
 
@@ -48,7 +52,7 @@ html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; min-height: 100dvh;
   background: var(--bg); color: var(--ink);
-  font-family: var(--serif); font-size: 17px; line-height: 1.35;
+  font-family: var(--serif); font-size: 17px; line-height: 1.45;
   -webkit-tap-highlight-color: transparent;
 }
 [hidden] { display: none !important; }
@@ -84,11 +88,18 @@ code { font-size: .9em; }
   padding-right: env(safe-area-inset-right);
 }
 .page {
+  position: relative;
   flex: 1; min-width: 0; min-height: 100dvh;
   background: var(--paper);
   border-radius: 0 6px 6px 0;
   box-shadow: 1px 0 0 var(--rule), 3px 0 10px var(--shade);
   padding: calc(env(safe-area-inset-top) + 4px) 20px calc(env(safe-area-inset-bottom) + 110px) calc(env(safe-area-inset-left) + 22px);
+}
+/* Le signet en tissu, comme dans un vrai agenda */
+.page::before {
+  content: ''; position: absolute; top: 0; right: 64px; width: 11px; height: 58px;
+  background: var(--accent); opacity: .85;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
 }
 @media (min-width: 640px) {
   .page { border-radius: 6px; margin: 16px 0; min-height: calc(100dvh - 32px); }
@@ -174,8 +185,8 @@ code { font-size: .9em; }
 /* ---------- Accueil ---------- */
 .home-head { margin-top: 14px; }
 .hh-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.hh-day { font-size: 42px; font-weight: 500; line-height: .95; letter-spacing: -.01em; }
-.hh-num { font-family: var(--sans); font-size: 42px; font-weight: 500; line-height: .95; font-variant-numeric: tabular-nums; }
+.hh-day { font-size: 40px; font-weight: 500; line-height: 1; letter-spacing: -.015em; }
+.hh-num { color: var(--accent); font-family: var(--sans); font-size: 42px; font-weight: 500; line-height: .95; font-variant-numeric: tabular-nums; }
 .hh-sub {
   display: flex; align-items: center; justify-content: space-between;
   margin-top: 10px; padding-top: 8px; border-top: 1.5px solid var(--strong);
@@ -183,7 +194,7 @@ code { font-size: .9em; }
 .hh-sub .label { color: var(--muted); font-weight: 500; }
 .hh-week { display: flex; gap: 10px; font-family: var(--sans); font-size: 12px; color: var(--muted); }
 .hh-week .is-today { color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
-.greet { margin: 22px 0 0; font-style: italic; font-size: 18px; line-height: 1.4; }
+.greet { margin: 22px 0 0; font-style: italic; font-size: 18px; line-height: 1.45; }
 
 .block { margin-top: 28px; }
 .block-head {
@@ -216,9 +227,10 @@ code { font-size: .9em; }
   flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
   padding: 6px 0; background: none; border: none; text-align: left;
 }
-.row-title { font-size: 17px; line-height: 1.2; overflow-wrap: anywhere; }
+.row-title { font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
 .row-meta { font-family: var(--sans); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .row-meta .late { color: var(--late); }
+.row-meta .cat { color: var(--cc, var(--muted)); font-weight: 500; }
 .row-comment { font-size: 14px; font-style: italic; color: var(--muted); }
 .row-time { font-family: var(--sans); font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .row.is-done .row-title, .row.is-done .note-text { color: var(--muted); text-decoration: line-through; }
@@ -252,6 +264,8 @@ code { font-size: .9em; }
 
 /* ---------- Semaine ---------- */
 .week .day { margin-top: 14px; }
+/* Aujourd'hui ressort d'un léger fond, comme surligné au crayon */
+.week .day.is-today { margin: 14px -10px 0; padding: 4px 10px 8px; border-radius: 6px; background: var(--sel); }
 .day-head {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 0;
   background: none; border: none; text-align: left;
