@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.3.1';
+const APP_VERSION = '3.3.2';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -288,7 +288,7 @@ function onLogin(user) {
       S.membersReady = true;
       if (m[S.uid]) enterMain(); else openProfileScreen();
     } else if (S.membersReady) {
-      if (!$('#screen-main').hidden) render();
+      if (!$('#screen-main').hidden) { render(); adoptOtherIncome(); }
       if (!$('#screen-profile').hidden) renderProfileColors('#profile-colors', $('#profile-colors').dataset.value);
     }
   }, onListenError));
@@ -429,6 +429,7 @@ function enterMain() {
   unsubs.push(onSnapshot(doc(db, 'budget', 'settings'), { includeMetadataChanges: true }, (snap) => {
     S.budget = snap.exists() ? snap.data() : {};
     onMeta('budget', snap.metadata);
+    if (!snap.metadata.fromCache && S.membersReady) adoptOtherIncome();
     if (S.view === 'budget') renderBudgetSafe();
     renderStatus();
   }, softListenError));
@@ -1408,6 +1409,24 @@ const toInput = (c) => (Number.isInteger(c) && c > 0 ? String(c / 100).replace('
 const cents = (x) => (Number.isInteger(x) && x >= 0 ? x : 0);
 const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 
+const OTHER_KEY = 'autre';
+// Quand l'autre personne a enfin son profil, son salaire saisi « pour elle » passe sur sa ligne
+function adoptOtherIncome() {
+  const inc = S.budget && S.budget.incomes;
+  const known = orderedUids();
+  if (!inc || !(OTHER_KEY in inc) || known.length !== 2) return;
+  const other = known.find((u) => u !== S.uid);
+  const next = { ...inc };
+  const value = Number.isInteger(next[other]) && next[other] > 0 ? next[other] : inc[OTHER_KEY];
+  next[other] = value;
+  delete next[OTHER_KEY];
+  S.budget = { ...S.budget, incomes: next };
+  track(updateDoc(doc(db, 'budget', 'settings'), {
+    [`incomes.${OTHER_KEY}`]: deleteField(), [`incomes.${other}`]: value,
+    updatedAt: serverTimestamp(), updatedBy: S.uid,
+  }));
+}
+
 function saveBudget(fields) {
   S.budget = { ...(S.budget || {}), ...fields };
   track(setDoc(doc(db, 'budget', 'settings'), { ...fields, updatedAt: serverTimestamp(), updatedBy: S.uid }, { merge: true }));
@@ -1440,7 +1459,11 @@ function moneyField(value, label, onSave) {
 function renderBudget() {
   if (!S.budgetMonth) S.budgetMonth = firstOfMonth(new Date());
   const B = S.budget || {};
-  const uids = orderedUids();
+  // Tant que l'autre n'a pas ouvert l'appli, on garde sa case sous « L'autre personne »
+  const known = orderedUids();
+  const uids = known.length === 1 ? [known[0], OTHER_KEY] : known;
+  const nm = (u) => (u === OTHER_KEY ? 'L\'autre personne' : nameOf(u));
+  const col = (u) => (u === OTHER_KEY ? (COLORS.find((c) => c !== colorOf(known[0])) || COLORS[1]) : colorOf(u));
   const incomes = B.incomes && typeof B.incomes === 'object' ? B.incomes : {};
   const fixed = Array.isArray(B.fixed) ? B.fixed.filter((f) => f && typeof f.label === 'string') : [];
   const groceries = cents(B.groceries);
@@ -1479,9 +1502,9 @@ function renderBudget() {
   // --- 1. Revenus ---
   const incomeStep = step('1', 'Vos revenus nets par mois', null,
     h('ul', { class: 'rows' }, uids.map((u) => h('li', { class: 'row simple money-row' },
-      h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }),
-      h('span', { class: 'row-title', text: u === S.uid ? `${nameOf(u)} (toi)` : nameOf(u) }),
-      moneyInput(incomes[u], `Revenu net de ${nameOf(u)}`, (c) => saveBudget({ incomes: { ...incomes, [u]: c } }))))));
+      h('i', { class: 'dot-p', vars: { '--c': col(u) } }),
+      h('span', { class: 'row-title', text: u === S.uid ? `${nm(u)} (toi)` : nm(u) }),
+      moneyInput(incomes[u], `Revenu net de ${nm(u)}`, (c) => saveBudget({ incomes: { ...incomes, [u]: c } }))))));
 
   // --- 2. Dépenses communes ---
   const saveFixed = (list) => saveBudget({ fixed: list.slice(0, 40) });
@@ -1531,11 +1554,11 @@ function renderBudget() {
   } else {
     result = [
       h('p', { class: 'result-lead' }, `En ${monthName}, le compte commun a besoin de `, h('b', { text: eur(total) }), '.'),
-      h('div', { class: 'share-bar', 'aria-hidden': 'true' }, uids.map((u) => h('span', { vars: { '--c': colorOf(u), '--w': `${pctOf(u)}%` }, text: fmtPct(pctOf(u)) }))),
+      h('div', { class: 'share-bar', 'aria-hidden': 'true' }, uids.map((u) => h('span', { vars: { '--c': col(u), '--w': `${pctOf(u)}%` }, text: fmtPct(pctOf(u)) }))),
       h('ul', { class: 'pay-list' }, uids.map((u) => h('li', {},
         h('div', { class: 'pay-top' },
-          h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }),
-          h('span', { class: 'pay-name', text: nameOf(u) }),
+          h('i', { class: 'dot-p', vars: { '--c': col(u) } }),
+          h('span', { class: 'pay-name', text: nm(u) }),
           h('span', { class: 'pay-verb', text: 'verse' }),
           h('b', { class: 'pay-amt', text: eur(part[u]) })),
         h('p', { class: 'pay-why', text: `${fmtPct(pctOf(u))} des revenus du foyer, donc ${fmtPct(pctOf(u))} des dépenses. Reste ensuite : ${eur(cents(incomes[u]) - part[u])}.` })))),
