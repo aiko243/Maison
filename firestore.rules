@@ -37,17 +37,25 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
-    // ---- Tâches ----
+    // ---- Tâches et rendez-vous ----
     match /tasks/{taskId} {
       allow read: if isMember();
-      allow create, update: if isMember() && validTask(request.resource.data);
+      allow create: if isMember() && validTask(request.resource.data);
+      // Un élément privé ne peut être modifié que par la personne à qui il appartient
+      allow update: if isMember() && validTask(request.resource.data)
+        && (!resource.data.get('private', false) || resource.data.assignee == request.auth.uid);
       // Aucun effacement définitif : une tâche supprimée est seulement masquée
       allow delete: if false;
     }
     function validTask(d) {
       return d.keys().hasAll(['title', 'date', 'assignee', 'completions', 'deleted', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
-        && d.keys().hasOnly(['title', 'date', 'assignee', 'comment', 'completions', 'repeat', 'deleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
+        && d.keys().hasOnly(['title', 'date', 'time', 'category', 'private', 'assignee', 'comment', 'completions', 'repeat', 'deleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
+        && (!('time' in d) || (d.time is string && (d.time == '' || d.time.matches('^[0-2][0-9]:[0-5][0-9]$'))))
+        && (!('category' in d) || d.category in ['menage', 'rdv', 'admin', 'budget', 'sport', 'courses'])
+        && (!('private' in d) || d.private is bool)
+        // Privé : seulement pour soi, et la tâche partagée ne garde ni titre ni commentaire
+        && (!d.get('private', false) || (d.assignee == request.auth.uid && d.title == 'Privé' && d.get('comment', '') == ''))
         && isDay(d.date)
         && (d.assignee == 'both' || d.assignee in uids())
         && (!('comment' in d) || (d.comment is string && d.comment.size() <= 500))
@@ -60,6 +68,35 @@ service cloud.firestore {
         && d.updatedBy == request.auth.uid
         && d.updatedAt == request.time
         && d.v is int;
+    }
+
+    // ---- Titre et commentaire des éléments privés : lisibles par leur propriétaire seulement ----
+    match /secrets/{taskId} {
+      allow read: if isMember() && resource.data.owner == request.auth.uid;
+      allow create: if isMember() && validSecret(request.resource.data);
+      allow update: if isMember() && resource.data.owner == request.auth.uid && validSecret(request.resource.data);
+      allow delete: if false;
+    }
+    function validSecret(d) {
+      return d.keys().hasOnly(['owner', 'title', 'comment', 'updatedAt', 'v'])
+        && d.owner == request.auth.uid
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 120
+        && d.comment is string && d.comment.size() <= 500
+        && d.updatedAt == request.time
+        && d.v is int;
+    }
+
+    // ---- Copie du jour des éléments privés (une par personne, lisible par elle seule) ----
+    match /privateBackups/{backupId} {
+      allow read: if isMember() && resource.data.owner == request.auth.uid;
+      allow create: if isMember() && backupId.matches(request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.keys().hasOnly(['owner', 'createdAt', 'count', 'json', 'v'])
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.json is string && request.resource.data.json.size() < 1000000;
+      allow update: if false;
+      allow delete: if isMember() && resource.data.owner == request.auth.uid
+        && resource.data.createdAt < request.time - duration.value(35, 'd');
     }
 
     // ---- Notes partagées et rappels ----

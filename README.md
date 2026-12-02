@@ -3,16 +3,15 @@
 Une petite application pour partager les tâches de la maison à deux : qui fait quoi, quand, et ce qui est fait.
 Elle s'installe sur l'écran d'accueil de l'iPhone et d'Android, et se synchronise en temps réel entre vos deux téléphones.
 
-**Fonctionnalités**
-- **Accueil** : ta journée (tes tâches du jour et celles en retard), le récap de la semaine pour chacun, les rappels à cocher et les notes partagées.
-- **Semaine** et **Mois** : le calendrier des tâches de ménage, une couleur par personne.
-- **Actions** : une liste d'icônes de ménage (vaisselle, évier, four, micro-ondes…) modifiable à deux : ajouter une action avec son emoji, choisir son rang, réordonner, retirer.
-- **Commentaires** sur chaque tâche.
-- **Courses** : liste à cocher partagée, rangée par magasin (magasins à ajouter, renommer, réordonner).
-- Mode clair/sombre, changement de mot de passe, indicateur de sauvegarde, copies automatiques et export/import.
-
-- **Tâches qui se répètent** : chaque jour, chaque semaine, toutes les 2 semaines, chaque mois, tous les 3 mois (champ « Répéter » de la fiche tâche).
-- **Tâches de départ** : *⋯ → Ajouter nos tâches de ménage* crée en un geste la liste choisie ensemble.
+**Ce qu'il y a dedans**
+- **Accueil** : ta journée (ce qui est pour toi ou à deux, et ce qui est en retard), ce que l'autre a de prévu, la répartition de la semaine, les rappels et les notes.
+- **Calendrier** : vue semaine et vue mois, une couleur par personne. On peut n'afficher que le calendrier de l'un ou de l'autre (« Tous » / prénom).
+- **Catégories** : ménage, rendez-vous, administratif, budget, sport, courses. Une heure peut être ajoutée (facultatif).
+- **Cadenas** dans la fiche : un élément pour soi peut être rendu privé. L'autre voit seulement « Privé » et l'heure.
+- **Listes** : les courses, rangées par magasin.
+- **Budget** : l'onglet est là, la page viendra plus tard.
+- Répétitions : chaque jour, chaque semaine, toutes les 2 semaines, chaque mois, tous les 3 mois.
+- Mode clair/sombre (Réglages), indicateur de sauvegarde en haut, copies automatiques, export/import.
 
 ---
 
@@ -47,6 +46,7 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 | Contrôle de chaque donnée | La base refuse tout ce qui n'a pas la bonne forme (titre trop long, date invalide, personne inconnue…). |
 | Aucun effacement définitif | La base interdit de supprimer une tâche : elle est seulement masquée, donc récupérable. |
 | Copies verrouillées | Une copie de sauvegarde ne peut jamais être modifiée, et ne peut être supprimée qu'après 35 jours. |
+| Éléments privés | Le vrai titre d'un élément privé est rangé à part, et la base refuse de le montrer à l'autre compte. Ce n'est pas qu'un affichage : même en trafiquant l'app, il ne pourrait pas le lire. |
 | Pas de secret dans le code | La « clé » de `firebase-config.js` n'est qu'un identifiant de projet, prévu pour être public. |
 | HTTPS | GitHub Pages chiffre toutes les connexions. |
 | Politique de contenu (CSP) | Le navigateur refuse d'exécuter du code venant d'un autre site que le vôtre et Firebase. |
@@ -63,10 +63,11 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 |---|---|
 | **En ligne, en continu** | Chaque modification part sur Firebase en quelques secondes. Hors ligne, elle est gardée sur le téléphone et envoyée toute seule au retour du réseau. |
 | **Copie automatique par jour** | À la première ouverture de la journée, l'app enregistre une copie complète (tâches, notes, rappels, actions, courses). Les 35 derniers jours sont conservés. (Les sauvegardes intégrées de Firebase sont payantes : c'est l'alternative gratuite.) |
+| **Éléments privés** | Chacun a en plus sa propre copie du jour de ses éléments privés, que lui seul peut lire. Elle est remise en place quand on restaure la copie du même jour. |
 | **Fichier sur l'appareil** | *⋯ → Télécharger une copie* : un fichier `.json` à garder dans Fichiers, Drive, etc. Indispensable en cas de problème avec le compte Firebase lui-même. Conseil : une fois par mois. |
 | **Restaurer** | *⋯ → Copies en ligne → Restaurer*, ou *Importer un fichier*. Avant chaque restauration, une copie de l'état actuel est faite automatiquement : on peut toujours revenir en arrière. |
 
-**Indicateur en bas de l'écran** (touchez-le pour le détail) :
+**Indicateur en haut de l'écran** (touchez-le pour le détail) :
 - 🟢 *Sauvegardé à 19:24* — tout est en ligne
 - 🟠 *Enregistrement…* / *Hors ligne · en attente d'envoi* — gardé sur le téléphone, partira tout seul
 - ⚪ *Hors ligne* — rien en attente
@@ -88,3 +89,16 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 | `firebase-config.js` | L'adresse de votre projet Firebase |
 | `firestore.rules` | Modèle des règles de sécurité (à coller dans la console, à refaire quand ce fichier change) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installation sur l'écran d'accueil et ouverture hors ligne |
+| `fonts/` | Les polices (Newsreader, Barlow Semi Condensed, licence OFL), hébergées ici pour ne rien charger ailleurs |
+
+À chaque modif du CSS ou du JS, augmenter le `?v=` dans `index.html` et la `VERSION` de `sw.js`, sinon les téléphones gardent l'ancienne version.
+
+---
+
+## 5. Passer à la version 3 (dans cet ordre)
+
+1. **Règles d'abord** : Firestore → Règles, coller le nouveau `firestore.rules`, remettre vos deux UID, **Publier**. Sans ça, l'enregistrement des catégories, heures et éléments privés sera refusé.
+2. **Ensuite le code** : fusionner la mise à jour sur `main` (GitHub Pages la met en ligne en une minute).
+3. Sur chaque téléphone, fermer et rouvrir l'app une fois.
+
+Vos tâches existantes ne bougent pas : elles sont rangées dans « Ménage » et gardent tout leur historique.
