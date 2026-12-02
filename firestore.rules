@@ -164,7 +164,7 @@ service cloud.firestore {
     }
     function validBudget(d) {
       return d.keys().hasOnly(['incomes', 'fixed', 'groceries', 'updatedAt', 'updatedBy'])
-        && (!('incomes' in d) || (d.incomes is map && d.incomes.size() <= 2 && d.incomes.keys().hasOnly(uids())))
+        && (!('incomes' in d) || (d.incomes is map && d.incomes.size() <= 2 && d.incomes.keys().hasOnly(uids().concat(['autre']))))
         && (!('fixed' in d) || (d.fixed is list && d.fixed.size() <= 40))
         && (!('groceries' in d) || (d.groceries is int && d.groceries >= 0 && d.groceries <= 100000000))
         && d.updatedBy == request.auth.uid
