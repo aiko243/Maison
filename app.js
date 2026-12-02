@@ -1,6 +1,6 @@
 // =====================================================================
-//  Maison — partage des tâches ménagères à deux
-//  Connexion, vues semaine et mois, tâches, sauvegardes.
+//  Maison — le quotidien à deux
+//  Connexion, accueil, calendrier, listes, éléments privés, sauvegardes.
 // =====================================================================
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-app.js';
@@ -16,15 +16,30 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2.6.1';
+const APP_VERSION = '3.0.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
-// Couleurs des personnes, dans des tons chauds et doux (terracotta, sauge, caramel…)
-const COLORS = ['#C0654B', '#7D9A6C', '#C99050', '#B5727E', '#6683A1', '#8C6E91'];
-// Anciennes couleurs (version 1) -> nouvelles, pour que les profils déjà créés suivent le nouveau style
-const OLD_COLORS = { '#E2557F': '#C0654B', '#7A68DB': '#6683A1', '#24A07F': '#7D9A6C', '#E5862E': '#C99050', '#3384D6': '#6683A1', '#B8932A': '#C99050' };
+// Couleurs des personnes : des tons d'encre sobres, qui vont avec le papier
+const COLORS = ['#3F5F7A', '#A86A2C', '#5F7A55', '#8A4B3C', '#6B5B8A', '#4F7F7A'];
+// Anciennes couleurs -> nouvelles, pour que les profils déjà créés suivent le style du carnet
+const OLD_COLORS = {
+  '#E2557F': '#8A4B3C', '#7A68DB': '#6B5B8A', '#24A07F': '#5F7A55', '#E5862E': '#A86A2C', '#3384D6': '#3F5F7A', '#B8932A': '#A86A2C',
+  '#C0654B': '#8A4B3C', '#7D9A6C': '#5F7A55', '#C99050': '#A86A2C', '#B5727E': '#8A4B3C', '#6683A1': '#3F5F7A', '#8C6E91': '#6B5B8A',
+};
 const tone = (c) => OLD_COLORS[(c || '').toUpperCase()] || c;
+
+// Catégories du quotidien
+const CATS = [
+  ['menage', 'Ménage'], ['rdv', 'Rendez-vous'], ['admin', 'Administratif'],
+  ['budget', 'Budget'], ['sport', 'Sport'], ['courses', 'Courses'],
+];
+const CAT_KEYS = CATS.map(([k]) => k);
+const catLabel = (k) => (CATS.find(([c]) => c === k) || CATS[0])[1];
+// Les tâches d'avant la version 3 n'ont pas de catégorie : c'était du ménage
+function catOf(t) { return CAT_KEYS.includes(t.category) ? t.category : 'menage'; }
+function timeOf(t) { return typeof t.time === 'string' && /^\d{2}:\d{2}$/.test(t.time) ? t.time : ''; }
+const PRIVATE_TITLE = 'Privé';
 
 // ---------- État ----------
 const S = {
@@ -54,6 +69,7 @@ const S = {
   error: null,
   editing: null,        // tâche en cours de modification
   lastBackupAt: null,
+  secrets: new Map(),   // mes éléments privés : id de la tâche -> { title, comment }
 };
 let auth, db;
 let unsubs = [];
@@ -122,7 +138,7 @@ function applyTheme(pref) {
   if (pref === 'auto') delete root.dataset.theme; else root.dataset.theme = pref;
   try { localStorage.setItem('theme', pref); } catch { /* rien */ }
   // En mode « auto », on force l'attribut selon le téléphone pour que les icônes suivent
-  $('meta[name="theme-color"]').setAttribute('content', isDark() ? '#1D1814' : '#F6F1EA');
+  $('meta[name="theme-color"]').setAttribute('content', isDark() ? '#14100D' : '#D6CDC0');
   renderThemeSeg();
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyTheme(themePref()));
@@ -241,7 +257,7 @@ function start() {
 
 function onLogout() {
   unsubs.forEach((u) => u()); unsubs = [];
-  Object.assign(S, { uid: null, members: {}, membersReady: false, tasks: new Map(), notes: new Map(), shopping: new Map(), stores: null, actions: null, pend: {}, synced: false, lastBackupAt: null, view: 'home' });
+  Object.assign(S, { uid: null, members: {}, membersReady: false, tasks: new Map(), notes: new Map(), shopping: new Map(), stores: null, actions: null, pend: {}, synced: false, lastBackupAt: null, view: 'home', secrets: new Map(), filter: 'all' });
   mainStarted = false;
   $('#login-password').value = '';
   show('login');
@@ -275,7 +291,7 @@ function softListenError(e) {
   if (e.code === 'permission-denied' && !rulesWarned) {
     rulesWarned = true;
     confirmDialog('Règles de sécurité à mettre à jour',
-      'Les notes, rappels et actions partagées ont besoin des nouvelles règles de sécurité. Copie le fichier firestore.rules du dépôt dans Firebase (Firestore → Règles), avec vos deux UID, puis Publier.',
+      'Certaines parties de l\'app (notes, courses, éléments privés…) ont besoin des nouvelles règles de sécurité. Copie le fichier firestore.rules du dépôt dans Firebase (Firestore → Règles), avec vos deux UID, puis Publier.',
       'OK', false, true);
   }
 }
@@ -372,7 +388,7 @@ function enterMain() {
     S.actions = Array.isArray(items) ? items.filter((a) => a && typeof a.e === 'string' && typeof a.label === 'string') : null;
     onMeta('config', snap.metadata);
     if ($('#actions-dialog').open) renderActionsManager();
-    if ($('#task-sheet').open) renderEmojiPicker();
+    if ($('#task-sheet').open) renderShortcuts();
     renderStatus();
   }, softListenError));
   unsubs.push(onSnapshot(
@@ -382,6 +398,18 @@ function enterMain() {
       S.shopping = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
       onMeta('shopping', snap.metadata);
       if (S.view === 'shop') renderShopping();
+      renderStatus();
+    },
+    softListenError,
+  ));
+  // Mes éléments privés : les règles ne laissent lire que les siens
+  unsubs.push(onSnapshot(
+    query(collection(db, 'secrets'), where('owner', '==', S.uid)),
+    { includeMetadataChanges: true },
+    (snap) => {
+      S.secrets = new Map(snap.docs.map((d) => [d.id, d.data()]));
+      onMeta('secrets', snap.metadata);
+      renderView();
       renderStatus();
     },
     softListenError,
@@ -401,30 +429,34 @@ function render() {
   renderView();
 }
 
-// ---------- Vue semaine / vue mois ----------
+// ---------- Vues : accueil, calendrier (semaine / mois), listes, budget ----------
+const TAB_OF = { home: 'home', week: 'cal', month: 'cal', shop: 'shop', budget: 'budget' };
 function renderView() {
   const v = S.view;
-  $('#home').hidden = v !== 'home';
-  $('#week').hidden = v !== 'week';
-  $('#month').hidden = v !== 'month';
-  $('#shop').hidden = v !== 'shop';
-  $('#legend').hidden = v === 'home' || v === 'shop';
-  $('#fab').hidden = v === 'shop';
-  for (const name of ['home', 'week', 'month', 'shop']) $(`#view-${name}`).setAttribute('aria-pressed', String(v === name));
-  $('#prev-btn').hidden = $('#next-btn').hidden = v === 'home' || v === 'shop';
+  for (const name of ['home', 'week', 'month', 'shop', 'budget']) $(`#${name}`).hidden = v !== name;
+  const cal = v === 'week' || v === 'month';
+  $('#calbar').hidden = !cal;
+  $('#fab').hidden = v === 'shop' || v === 'budget';
+  for (const t of ['home', 'cal', 'shop', 'budget']) {
+    const b = $(`#tab-${t}`);
+    if (TAB_OF[v] === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  $('#view-week').setAttribute('aria-pressed', String(v === 'week'));
+  $('#view-month').setAttribute('aria-pressed', String(v === 'month'));
   $('#prev-btn').setAttribute('aria-label', v === 'month' ? 'Mois précédent' : 'Semaine précédente');
   $('#next-btn').setAttribute('aria-label', v === 'month' ? 'Mois suivant' : 'Semaine suivante');
   if (v === 'home') renderHome();
   else if (v === 'shop') renderShopping();
+  else if (v === 'budget') renderBudget();
   else if (v === 'month') renderMonth();
   else renderWeek();
 }
 
 function setView(v) {
   if (v === S.view) return;
-  // Entre semaine et mois, on garde le même moment ; depuis l'accueil, on part d'aujourd'hui
+  // Entre semaine et mois, on garde le même moment ; en arrivant au calendrier, on part d'aujourd'hui
   const today = new Date();
-  if (S.view === 'home' || S.view === 'shop') {
+  if (S.view !== 'week' && S.view !== 'month') {
     S.weekStart = mondayOf(today); S.monthStart = firstOfMonth(today); S.selDay = ymd(today);
   } else if (v === 'month') {
     const inWeek = ymd(mondayOf(today)) === ymd(S.weekStart);
@@ -435,6 +467,7 @@ function setView(v) {
     S.weekStart = mondayOf(parseYmd(S.selDay));
   }
   S.view = v;
+  if (v === 'week' || v === 'month') S.calView = v;
   window.scrollTo(0, 0);
   renderView();
 }
@@ -459,8 +492,9 @@ function goToday() {
 }
 
 // Tâches regroupées par jour, entre deux dates
+// Filtre du calendrier : tout le monde, ou une personne (avec ce qu'elle fait à deux)
 function passesFilter(t) {
-  return S.filter === 'all' || t.assignee === S.filter;
+  return S.filter === 'all' || t.assignee === S.filter || t.assignee === 'both';
 }
 function tasksByDay(from, to, filtered = false) {
   const byDay = new Map();
@@ -471,14 +505,16 @@ function tasksByDay(from, to, filtered = false) {
       byDay.get(d).push(t);
     }
   }
-  for (const [ds, list] of byDay) {
-    list.sort((a, b) => {
-      const da = isDone(a, ds), dbb = isDone(b, ds);
-      if (da !== dbb) return da ? 1 : -1;
-      return (a.createdAt || 0) - (b.createdAt || 0);
-    });
-  }
+  // Dans la journée : d'abord ce qui a une heure, dans l'ordre, puis le reste
+  for (const list of byDay.values()) list.sort(byTime);
   return byDay;
+}
+
+function byTime(a, b) {
+  const ta = timeOf(a), tb = timeOf(b);
+  if (ta && tb && ta !== tb) return ta < tb ? -1 : 1;
+  if (!!ta !== !!tb) return ta ? -1 : 1;
+  return (a.createdAt || 0) - (b.createdAt || 0);
 }
 
 const fMonthOnly = new Intl.DateTimeFormat('fr-FR', { month: 'long' });
@@ -493,9 +529,8 @@ function renderMonth() {
   const today = ymd(new Date());
   const byDay = tasksByDay(ymd(gridStart), ymd(gridEnd), true);
 
-  // L'année n'est affichée que si ce n'est pas l'année en cours (titre court sur téléphone)
-  $('#period').textContent = cap(first.getFullYear() === new Date().getFullYear()
-    ? fMonthOnly.format(first) : fMonthShort.format(first));
+  $('#period').textContent = fMonthOnly.format(first);
+  $('#period-year').textContent = first.getFullYear();
   $('#today-btn').hidden = first.getTime() === firstOfMonth(new Date()).getTime() && S.selDay === today;
 
   const cells = [];
@@ -503,17 +538,10 @@ function renderMonth() {
     const ds = ymd(d);
     const list = byDay.get(ds) || [];
     const out = d.getMonth() !== first.getMonth();
-    const doneCount = list.filter((t) => isDone(t, ds)).length;
-    // Les tâches quotidiennes reviennent tous les jours : on montre surtout les autres (icônes),
-    // et une barre « qui fait quoi » résume toutes les tâches du jour.
-    const special = list.filter((t) => freqOf(t) !== 'daily');
-    const shown = special.slice(0, 4);
-    const share = [...orderedUids(), 'both'].map((k) => [k, list.filter((t) => t.assignee === k).length]).filter(([, n]) => n);
-    const allDone = list.length > 0 && doneCount === list.length;
     cells.push(h('button', {
       type: 'button',
-      class: `mcell${out ? ' is-out' : ''}${ds === today ? ' is-now' : ''}${ds === S.selDay ? ' is-sel' : ''}${ds < today ? ' is-past' : ''}`,
-      'aria-label': `${fFull.format(d)} : ${list.length ? `${list.length} tâche${list.length > 1 ? 's' : ''}, ${doneCount} faite${doneCount > 1 ? 's' : ''}` : 'rien de prévu'}`,
+      class: `mcell${out ? ' is-out' : ''}${ds === today ? ' is-now' : ''}${ds === S.selDay ? ' is-sel' : ''}`,
+      'aria-label': `${fFull.format(d)} : ${list.length ? `${list.length} élément${list.length > 1 ? 's' : ''}` : 'rien de prévu'}`,
       'aria-pressed': String(ds === S.selDay),
       onclick: () => {
         S.selDay = ds;
@@ -521,50 +549,31 @@ function renderMonth() {
         renderMonth();
       },
     },
-    h('span', { class: `mnum${allDone ? ' all-done' : ''}`, text: d.getDate() }),
-    shown.length ? h('span', { class: 'memo', 'aria-hidden': 'true' },
-      shown.map((t) => h('i', {
-        class: `mchip${t.assignee === 'both' ? ' both' : ''}${isDone(t, ds) ? ' done' : ''}`,
-        vars: whoVars(t.assignee), text: splitTitle(t.title).emoji || '•',
-      })),
-      special.length > shown.length ? h('span', { class: 'mmore', text: `+${special.length - shown.length}` }) : null) : null,
-    share.length ? h('span', { class: 'mshare', 'aria-hidden': 'true' },
-      share.map(([k, n]) => h('b', { class: k === 'both' ? 'both' : null, vars: { ...whoVars(k), '--n': n } }))) : null));
+    h('span', { class: 'mnum', text: d.getDate() }),
+    h('span', { class: 'mdots', 'aria-hidden': 'true' },
+      list.slice(0, 3).map((t) => h('i', { class: t.assignee === 'both' ? 'both' : null, vars: whoVars(t.assignee) })),
+      list.length > 3 ? h('span', { class: 'mmore', text: '+' }) : null)));
   }
 
-  // Détail du jour sélectionné, sous le calendrier
+  // Détail du jour choisi, sous le calendrier
   const sel = parseYmd(S.selDay);
   const selList = byDay.get(S.selDay) || [];
-  const detail = h('section', { class: 'day month-detail' },
-    h('button', {
-      type: 'button', class: 'day-head',
-      'aria-label': `Ajouter une tâche ${fWeekday.format(sel)} ${fDayMonth.format(sel)}`,
-      onclick: () => openTask(null, S.selDay),
-    },
-    h('span', { class: 'dname', text: cap(fWeekday.format(sel)) }),
-    h('span', { class: 'ddate', text: fDayMonth.format(sel) }),
-    h('span', { class: 'dadd', 'aria-hidden': 'true', text: '+' })),
+  const detail = h('section', { class: `day mdetail${S.selDay < today ? ' is-past' : ''}` },
+    dayHead(`${fWeekday.format(sel)} ${sel.getDate()} ${fMonthOnly.format(sel)}`, S.selDay, false),
     selList.length
-      ? taskList(selList, S.selDay, `m${S.selDay}`)
-      : h('p', { class: 'empty', text: 'Rien de prévu ce jour-là.' }));
+      ? h('ul', { class: 'bullets' }, selList.map((t) => bulletRow(t, S.selDay)))
+      : h('p', { class: 'empty-line', text: 'rien de prévu ce jour-là' }));
 
-  // Récap du mois : combien de tâches pour chacun, et combien sont faites
+  // Répartition du mois : combien pour chacun, et combien sont faits
   const inMonth = tasksByDay(ymd(first), ymd(last));
   const stats = [...orderedUids(), 'both'].map((k) => {
-    let total = 0, done = 0, special = 0;
-    for (const [ds, list] of inMonth) for (const t of list) if (t.assignee === k) {
-      total++; if (isDone(t, ds)) done++; if (freqOf(t) !== 'daily') special++;
-    }
-    return { k, total, done, special };
+    let total = 0, done = 0;
+    for (const [ds, list] of inMonth) for (const t of list) if (t.assignee === k) { total++; if (isDone(t, ds)) done++; }
+    return { k, total, done };
   }).filter((x) => x.total);
-  const summary = stats.length ? h('section', { class: 'card month-sum' },
-    h('div', { class: 'card-head' }, h('h2', { text: `En ${fMonthOnly.format(first)}` })),
-    h('ul', { class: 'recap' }, stats.map(({ k, total, done, special }) => h('li', {},
-      h('i', { class: k === 'both' ? 'both' : null, vars: whoVars(k) }),
-      h('span', { class: 'r-name', text: k === S.uid ? `${nameOf(k)} (toi)` : whoLabel(k) }),
-      h('span', { class: 'r-bar' }, h('b', { class: k === 'both' ? 'both' : null, vars: { '--p': `${Math.round((done / total) * 100)}%`, ...whoVars(k) } })),
-      h('span', { class: 'r-count', text: `${done}/${total}` })))),
-    h('p', { class: 'small muted', text: 'Dans le calendrier : les icônes sont les tâches de la semaine, du mois et des 3 mois ; la barre sous chaque jour montre la part de chacun.' })) : null;
+  const summary = stats.length ? h('section', { class: 'block' },
+    h('div', { class: 'block-head' }, h('h2', { class: 'label', text: `En ${fMonthOnly.format(first)}` })),
+    recapList(stats)) : null;
 
   $('#month').replaceChildren(
     h('div', { class: 'mweek', 'aria-hidden': 'true' }, WEEKDAY_LETTERS.map((l) => h('span', { text: l }))),
@@ -572,6 +581,28 @@ function renderMonth() {
     detail,
     summary,
   );
+}
+
+// Titre de jour façon carnet : « LUN. 30 ———— + »
+function dayHead(text, ds, isToday) {
+  return h('button', {
+    type: 'button', class: 'day-head',
+    'aria-label': `Ajouter quelque chose ${text}`,
+    onclick: () => openTask(null, ds),
+  },
+  h('span', { class: 'label', text }),
+  h('span', { class: 'dline', 'aria-hidden': 'true' }),
+  isToday ? h('span', { class: 'today-tag', text: 'aujourd\'hui' }) : null,
+  h('span', { class: 'dplus', 'aria-hidden': 'true', text: '+' }));
+}
+
+function recapList(stats) {
+  return h('ul', { class: 'recap' }, stats.map(({ k, total, done }) => h('li', {},
+    k === 'both' ? h('span', { class: 'dots' }, ...orderedUids().map((u) => h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } })))
+      : h('i', { class: 'dot-p', vars: { '--c': colorOf(k) } }),
+    h('span', { class: 'r-name', text: k === S.uid ? `${nameOf(k)} (toi)` : whoLabel(k) }),
+    h('span', { class: 'r-bar' }, h('b', { vars: { '--p': `${total ? Math.round((done / total) * 100) : 0}%` } })),
+    h('span', { class: 'r-count', text: `${done}/${total}` }))));
 }
 
 function colorOf(uid) { return tone(S.members[uid]?.color) || '#A99887'; }
@@ -587,17 +618,17 @@ function whoVars(assignee) {
   }
   return { '--c': colorOf(assignee) };
 }
-function whoLabel(assignee) { return assignee === 'both' ? 'Nous deux' : nameOf(assignee); }
+function whoLabel(assignee) { return assignee === 'both' ? 'Ensemble' : nameOf(assignee); }
 
-// Légende = filtre : toucher une personne n'affiche que ses tâches dans le calendrier
+// Filtre du calendrier : Tous, ou le calendrier d'une personne
 function renderLegend() {
-  const keys = [...orderedUids(), 'both'];
+  const keys = orderedUids();
   if (S.filter !== 'all' && !keys.includes(S.filter)) S.filter = 'all';
   $('#legend').replaceChildren(
-    ...[['all', 'Tout'], ...keys.map((k) => [k, whoLabel(k)])].map(([k, label]) => h('button', {
-      type: 'button', class: 'fchip', 'aria-pressed': String(S.filter === k),
-      onclick: () => { S.filter = S.filter === k ? 'all' : k; renderLegend(); renderView(); },
-    }, k === 'all' ? null : h('i', { class: k === 'both' ? 'both' : null, vars: whoVars(k) }), label)));
+    ...[['all', 'Tous'], ...keys.map((k) => [k, nameOf(k)])].map(([k, label]) => h('button', {
+      type: 'button', 'aria-pressed': String(S.filter === k),
+      onclick: () => { S.filter = k; renderLegend(); renderView(); },
+    }, k === 'all' ? h('i', { class: 'dot-p both' }) : h('i', { class: 'dot-p', vars: { '--c': colorOf(k) } }), label)));
 }
 
 // Jours où une tâche apparaît dans [from, to] (prêt pour les tâches récurrentes)
@@ -671,80 +702,116 @@ function renderWeek() {
   const from = ymd(start), to = ymd(addDays(start, 6));
   const today = ymd(new Date());
   $('#period').textContent = fmtRange(start);
+  $('#period-year').textContent = addDays(start, 6).getFullYear();
   $('#today-btn').hidden = from === ymd(mondayOf(new Date()));
 
   const byDay = tasksByDay(from, to, true);
-
   const days = [];
   for (let i = 0; i < 7; i++) {
     const date = addDays(start, i);
     const ds = ymd(date);
     const list = byDay.get(ds) || [];
-    // Un jour se replie : seul aujourd'hui est ouvert par défaut, on touche un jour pour l'ouvrir
-    const open = S.openDays.has(ds) || (ds === today && !S.closedToday);
-    const done = list.filter((t) => isDone(t, ds)).length;
-    days.push(h('section', { class: `day${ds === today ? ' is-today' : ''}${ds < today ? ' is-past' : ''}${open ? ' is-open' : ''}` },
-      h('div', { class: 'day-row' },
-        h('button', {
-          type: 'button', class: 'day-head', 'aria-expanded': String(open),
-          onclick: () => {
-            if (ds === today) S.closedToday = open;
-            else if (open) S.openDays.delete(ds); else S.openDays.add(ds);
-            renderWeek();
-          },
-        },
-        h('span', { class: 'chev', 'aria-hidden': 'true' }),
-        h('span', { class: 'dname', text: cap(fWeekday.format(date)) }),
-        h('span', { class: 'ddate', text: fDayMonth.format(date) }),
-        list.length ? h('span', { class: `dcount${done === list.length ? ' all' : ''}`, text: done === list.length ? `✓ ${done}/${list.length}` : `${done}/${list.length}` }) : null),
-        h('button', {
-          type: 'button', class: 'icon-btn dadd-btn',
-          'aria-label': `Ajouter une tâche ${fWeekday.format(date)} ${fDayMonth.format(date)}`,
-          onclick: () => openTask(null, ds),
-        }, plusIcon())),
-      open ? (list.length ? taskList(list, ds, `w${ds}`) : h('p', { class: 'empty', text: 'Rien de prévu.' })) : null));
+    days.push(h('section', { class: `day${ds === today ? ' is-today' : ''}${ds < today ? ' is-past' : ''}` },
+      dayHead(`${fWeekShort.format(date).replace('.', '')}. ${date.getDate()}`, ds, ds === today),
+      list.length
+        ? h('ul', { class: 'bullets' }, list.map((t) => bulletRow(t, ds)))
+        : h('p', { class: 'empty-line', text: 'rien de prévu' })));
   }
-  $('#week').replaceChildren(...days);
+  $('#week').replaceChildren(...days,
+    h('p', { class: 'legend-marks', text: '•  à faire     ×  fait     ○  rendez-vous' }));
+}
+const fWeekShort = new Intl.DateTimeFormat('fr-FR', { weekday: 'short' });
+
+// ---------- Éléments privés ----------
+function isPrivate(t) { return t.private === true; }
+function isMine(t) { return t.assignee === S.uid || t.assignee === 'both'; }
+// Un élément privé n'est modifiable que par la personne à qui il appartient
+function canEdit(t) { return !isPrivate(t) || t.assignee === S.uid; }
+function titleOf(t) {
+  if (isPrivate(t)) return t.assignee === S.uid ? (S.secrets.get(t.id)?.title || PRIVATE_TITLE) : PRIVATE_TITLE;
+  return splitTitle(t.title).text;
+}
+function commentOf(t) {
+  const c = isPrivate(t) ? (t.assignee === S.uid ? S.secrets.get(t.id)?.comment : '') : t.comment;
+  return typeof c === 'string' ? c.trim() : '';
+}
+function lockIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '11'); svg.setAttribute('height', '11');
+  svg.setAttribute('class', 'lock-ic'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'privé');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M6 11h12v10H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3');
+  p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '2');
+  svg.append(p);
+  return svg;
+}
+function whoDots(assignee) {
+  const list = assignee === 'both' ? orderedUids() : [assignee];
+  return h('span', { class: 'dots', 'aria-hidden': 'true' }, list.map((u) => h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } })));
+}
+function openOrExplain(t) {
+  if (canEdit(t)) openTask(t);
+  else toast(`Élément privé de ${nameOf(t.assignee)}.`);
+}
+
+// Une ligne du calendrier, façon bullet journal : • à faire, × fait, ○ rendez-vous
+function bulletRow(t, ds) {
+  const done = isDone(t, ds);
+  const other = isPrivate(t) && t.assignee !== S.uid;
+  const title = titleOf(t);
+  return h('li', { class: `bl${done ? ' is-done' : ''}${other ? ' is-private' : ''}` },
+    h('button', {
+      type: 'button', class: `bl-mark${t.assignee === 'both' ? ' both' : ''}`, role: 'checkbox',
+      vars: whoVars(t.assignee), 'aria-checked': String(done), disabled: !canEdit(t),
+      'aria-label': `${title} : ${done ? 'fait' : 'à faire'}`,
+      onclick: () => toggleDone(t, ds),
+      text: done ? '×' : (catOf(t) === 'rdv' ? '○' : '•'),
+    }),
+    h('button', { type: 'button', class: 'bl-main', onclick: () => openOrExplain(t) },
+      h('span', { class: 'bl-title' }, title, isPrivate(t) && !other ? lockIcon() : null),
+      timeOf(t) ? h('span', { class: 'bl-time', text: timeOf(t) }) : null));
 }
 
 function isDone(t, ds) { return !!(t.completions && t.completions[ds]); }
 
-// Liste de tâches où celles déjà faites se replient sous « ✓ n faites »
+// Liste à cocher où ce qui est déjà fait se replie sous « n faits »
 function taskList(list, ds, key, opts) {
   const todo = list.filter((t) => !isDone(t, ds));
   const done = list.filter((t) => isDone(t, ds));
   const open = S.showDone.has(key);
   return [
-    todo.length ? h('ul', { class: 'tasks' }, todo.map((t) => taskRow(t, ds, opts?.(t)))) : null,
+    todo.length ? h('ul', { class: 'rows' }, todo.map((t) => taskRow(t, ds, opts?.(t)))) : null,
     done.length ? h('button', {
       type: 'button', class: 'done-toggle', 'aria-expanded': String(open),
       onclick: () => { if (open) S.showDone.delete(key); else S.showDone.add(key); renderView(); },
-      text: `✓ ${done.length} faite${done.length > 1 ? 's' : ''}${open ? ' · masquer' : ''}`,
+      text: `× ${done.length} fait${done.length > 1 ? 's' : ''}${open ? ' · masquer' : ''}`,
     }) : null,
-    done.length && open ? h('ul', { class: 'tasks' }, done.map((t) => taskRow(t, ds, opts?.(t)))) : null,
+    done.length && open ? h('ul', { class: 'rows' }, done.map((t) => taskRow(t, ds, opts?.(t)))) : null,
   ];
 }
 
-// Une ligne de tâche. opts.side remplace le nom affiché à droite (ex. la date pour « En retard »)
+// Une ligne à cocher (accueil). opts.late : « pas fait mardi » pour ce qui est en retard
 function taskRow(t, ds, opts = {}) {
   const done = isDone(t, ds);
-  const { emoji, text } = splitTitle(t.title);
-  const comment = typeof t.comment === 'string' ? t.comment.trim() : '';
-  return h('li', { class: `task${done ? ' is-done' : ''}` },
+  const other = isPrivate(t) && t.assignee !== S.uid;
+  const title = titleOf(t);
+  const comment = commentOf(t);
+  return h('li', { class: `row${done ? ' is-done' : ''}${other ? ' is-private' : ''}` },
     h('button', {
-      type: 'button', class: `check${t.assignee === 'both' ? ' both' : ''}`, role: 'checkbox',
-      vars: whoVars(t.assignee), 'aria-checked': String(done),
-      'aria-label': `${text} : ${done ? 'fait' : 'à faire'}`,
+      type: 'button', class: 'check', role: 'checkbox',
+      'aria-checked': String(done), disabled: !canEdit(t),
+      'aria-label': `${title} : ${done ? 'fait' : 'à faire'}`,
       onclick: () => toggleDone(t, ds),
     }),
-    h('button', { type: 'button', class: 'task-main', onclick: () => openTask(t) },
-      emoji ? h('span', { class: 'task-emoji', 'aria-hidden': 'true', text: emoji }) : null,
-      h('span', { class: 'task-text' },
-        h('span', { class: 'task-title', text }),
-        comment ? h('span', { class: 'task-comment', text: comment }) : null),
-      h('span', { class: 'task-who' },
-        freqOf(t) ? h('span', { class: 'task-repeat', title: repeatLabel(freqOf(t), t.date), 'aria-label': repeatLabel(freqOf(t), t.date), text: '↻ ' }) : null,
-        opts.side ?? whoLabel(t.assignee))));
+    h('button', { type: 'button', class: 'row-main', onclick: () => openOrExplain(t) },
+      h('span', { class: 'row-title' }, title, isPrivate(t) && !other ? lockIcon() : null),
+      h('span', { class: 'row-meta' }, catLabel(catOf(t)),
+        freqOf(t) ? ` · ${repeatLabel(freqOf(t), t.date).toLowerCase()}` : '',
+        opts.late ? h('span', { class: 'late', text: ` · ${opts.late}` }) : null),
+      comment ? h('span', { class: 'row-comment', text: comment }) : null),
+    timeOf(t) ? h('span', { class: 'row-time', text: timeOf(t) }) : null,
+    whoDots(t.assignee));
 }
 
 function renderRepeat(selected) {
@@ -765,6 +832,7 @@ function updateRepeatHint() {
 
 // ---------- Actions sur les tâches ----------
 function toggleDone(t, ds) {
+  if (!canEdit(t)) return;
   const done = isDone(t, ds);
   const value = done ? deleteField() : { by: S.uid, at: Date.now() };
   // Affichage immédiat, l'enregistrement suit (même hors ligne)
@@ -778,11 +846,41 @@ function toggleDone(t, ds) {
     'updatedBy', S.uid));
 }
 
+// Choix « Pour » et « Catégorie » de la fiche : des mots soulignés, pas des boutons ronds
+function renderOpts(box, options, selected, onPick) {
+  $(box).dataset.value = selected;
+  $(box).replaceChildren(...options.map((o) => h('button', {
+    type: 'button', role: 'radio', 'aria-checked': String(o.v === selected),
+    onclick: () => { renderOpts(box, options, o.v, onPick); onPick?.(o.v); },
+  }, o.dots || null, o.label)));
+}
 function renderWho(selected) {
-  const options = [...orderedUids().map((u) => ({ v: u, label: nameOf(u) })), { v: 'both', label: 'Nous deux' }];
-  $('#task-who').replaceChildren(...options.map((o) => h('label', {},
-    h('input', { type: 'radio', name: 'who', value: o.v, checked: o.v === selected }),
-    h('span', {}, h('i', { class: o.v === 'both' ? 'both' : null, vars: whoVars(o.v) }), o.label))));
+  const options = [
+    ...orderedUids().map((u) => ({ v: u, label: nameOf(u), dots: h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }) })),
+    { v: 'both', label: 'Ensemble', dots: whoDots('both') },
+  ];
+  renderOpts('#task-who', options, selected, () => renderLock());
+}
+function renderCats(selected) {
+  renderOpts('#task-cat', CATS.map(([v, label]) => ({ v, label })), selected, () => renderShortcuts());
+}
+const pickedWho = () => $('#task-who').dataset.value || S.uid;
+const pickedCat = () => $('#task-cat').dataset.value || 'menage';
+
+// Cadenas : un élément privé n'est visible que par soi ; l'autre voit seulement « Privé » et l'heure
+function renderLock() {
+  const btn = $('#task-lock');
+  const who = pickedWho();
+  const allowed = who === S.uid;
+  const on = allowed && S.lockOn;
+  btn.disabled = !allowed;
+  btn.setAttribute('aria-pressed', String(on));
+  btn.setAttribute('aria-label', on ? 'Privé, toucher pour partager' : 'Partagé, toucher pour rendre privé');
+  let note = 'Visible par vous deux.';
+  if (who === 'both') note = 'À deux, c\'est forcément partagé.';
+  else if (!allowed) note = 'Seul ce qui est pour toi peut être privé.';
+  else if (on) note = `Privé : ${otherUid() ? nameOf(otherUid()) : 'l\'autre'} verra seulement « Privé »${$('#task-time').value ? ` à ${$('#task-time').value}` : ' ce jour-là'}.`;
+  $('#task-lock-note').textContent = note;
 }
 
 // ---------- Actions (icône + nom) ----------
@@ -869,93 +967,99 @@ function suggestEmoji(text) {
   return '';
 }
 
-function renderEmojiPicker() {
-  $('#task-emoji').replaceChildren(...actions().map((a) => h('button', {
-    type: 'button', role: 'radio', class: 'action-btn',
-    'aria-checked': String(a.e === S.pickedEmoji), 'aria-label': a.label,
+// Raccourcis de ménage : un mot touché remplit le titre
+function renderShortcuts() {
+  const box = $('#task-shortcuts');
+  box.hidden = pickedCat() !== 'menage' || S.lockOn;
+  box.replaceChildren(...actions().map((a) => h('button', {
+    type: 'button', 'aria-pressed': String(!!a.label && $('#task-title').value.trim() === a.label),
     onclick: () => pickAction(a),
-  }, h('span', { class: 'action-emoji', text: a.e }), h('span', { class: 'action-label', text: a.label }))));
+  }, a.label)));
 }
 
 function pickAction(a) {
   const input = $('#task-title');
-  const current = input.value.trim();
-  if (S.pickedEmoji === a.e) {
-    S.pickedEmoji = '';
-    if (current === S.autoTitle) { input.value = ''; S.autoTitle = ''; }
-  } else {
-    S.pickedEmoji = a.e;
-    // Nom vide (ou rempli par une autre action) : on met le nom de l'action
-    if (!current || current === S.autoTitle) { input.value = a.label; S.autoTitle = a.label; }
-  }
+  if (input.value.trim() === a.label) { input.value = ''; S.pickedEmoji = ''; }
+  else { input.value = a.label; S.pickedEmoji = a.e || ''; }
   S.emojiManual = true;
-  renderEmojiPicker();
+  renderShortcuts();
 }
 
 function openTask(t, dateStr) {
+  if (t && !canEdit(t)) { openOrExplain(t); return; }
   S.editing = t;
-  $('#task-sheet-title').textContent = t ? 'Modifier la tâche' : 'Nouvelle tâche';
-  const parts = splitTitle(t ? t.title : '');
+  $('#task-sheet-title').textContent = t ? 'Modifier' : 'Nouvelle entrée';
+  const priv = !!t && isPrivate(t);
+  const parts = priv ? { emoji: '', text: titleOf(t) } : splitTitle(t ? t.title : '');
   $('#task-title').value = parts.text;
-  $('#task-comment').value = t && typeof t.comment === 'string' ? t.comment : '';
+  $('#task-comment').value = t ? commentOf(t) : '';
+  // L'icône d'origine (anciennes tâches) est gardée telle quelle dans les données
   S.pickedEmoji = parts.emoji;
-  S.emojiManual = !!parts.emoji;   // une icône déjà choisie n'est plus devinée automatiquement
-  S.autoTitle = '';
-  renderEmojiPicker();
-  $('#task-emoji').scrollLeft = 0;
+  S.emojiManual = !!parts.emoji;
+  S.lockOn = priv;
   $('#task-date').value = t ? t.date : (dateStr || ymd(new Date()));
+  $('#task-time').value = t ? timeOf(t) : '';
+  renderCats(t ? catOf(t) : (S.view === 'shop' ? 'courses' : 'menage'));
   renderWho(t ? t.assignee : S.uid);
   renderRepeat(t ? freqOf(t) : '');
+  renderLock();
+  renderShortcuts();
+  $('#task-shortcuts').scrollLeft = 0;
   const hasComment = !!$('#task-comment').value.trim();
   $('#task-comment-field').hidden = !hasComment;
   $('#task-comment-toggle').hidden = hasComment;
   $('#task-delete').hidden = !t;
   $('#task-error').hidden = true;
   $('#task-sheet').showModal();
-  // L'action choisie est visible sans devoir faire défiler
-  const picked = $('#task-emoji [aria-checked="true"]');
-  if (picked) $('#task-emoji').scrollLeft = picked.offsetLeft - 20;
 }
 
 function saveTask(e) {
   e.preventDefault();
   const text = $('#task-title').value.trim().slice(0, 80);
-  // L'icône est enregistrée au début du titre
-  const title = text && S.pickedEmoji ? `${S.pickedEmoji} ${text}` : text;
   const comment = $('#task-comment').value.trim().slice(0, 500);
   const date = $('#task-date').value;
-  const assignee = document.querySelector('input[name="who"]:checked')?.value || S.uid;
+  const time = /^\d{2}:\d{2}$/.test($('#task-time').value) ? $('#task-time').value : '';
+  const assignee = pickedWho();
+  const category = pickedCat();
+  const priv = S.lockOn && assignee === S.uid;
   const freq = currentRepeat();
   const repeat = freq ? { freq } : null;
   const err = $('#task-error');
-  if (!title) { err.textContent = 'Donne un nom à la tâche, ou choisis une action.'; err.hidden = false; return; }
+  if (!text) { err.textContent = 'Écris de quoi il s\'agit.'; err.hidden = false; return; }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { err.textContent = 'Choisis un jour.'; err.hidden = false; return; }
 
+  // Privé : le vrai titre et le commentaire partent dans « secrets », que seul le propriétaire peut lire.
+  // La tâche partagée ne garde que « Privé », le jour et l'heure.
+  const title = priv ? PRIVATE_TITLE : (S.pickedEmoji ? `${S.pickedEmoji} ${text}` : text);
+  const shared = { title, date, time, category, assignee, comment: priv ? '' : comment, repeat, private: priv };
   const t = S.editing;
+  const ref = t ? doc(db, 'tasks', t.id) : doc(collection(db, 'tasks'));
+  if (priv) {
+    S.secrets.set(ref.id, { owner: S.uid, title: text, comment });
+    track(setDoc(doc(db, 'secrets', ref.id), { owner: S.uid, title: text, comment, updatedAt: serverTimestamp(), v: DATA_VERSION }));
+  } else if (t && isPrivate(t)) {
+    // Redevient partagé : on vide la fiche privée (jamais effacée, pour rester récupérable)
+    track(setDoc(doc(db, 'secrets', ref.id), { owner: S.uid, title: titleOf(t), comment: '', updatedAt: serverTimestamp(), v: DATA_VERSION }));
+  }
   if (t) {
-    track(updateDoc(doc(db, 'tasks', t.id), {
-      title, date, assignee, comment, repeat, updatedAt: serverTimestamp(), updatedBy: S.uid,
-    }));
+    track(updateDoc(ref, { ...shared, updatedAt: serverTimestamp(), updatedBy: S.uid }));
   } else {
-    const ref = doc(collection(db, 'tasks'));
     track(setDoc(ref, {
-      title, date, assignee, comment,
-      completions: {}, repeat, deleted: false,
+      ...shared, completions: {}, deleted: false,
       createdBy: S.uid, createdAt: Date.now(),
       updatedAt: serverTimestamp(), updatedBy: S.uid,
       v: DATA_VERSION,
     }));
   }
   $('#task-sheet').close();
-  // Le calendrier se place sur le jour de la tâche (l'accueil reste l'accueil)
+  // Le calendrier se place sur le jour choisi (l'accueil reste l'accueil)
   S.weekStart = mondayOf(parseYmd(date));
   S.monthStart = firstOfMonth(parseYmd(date));
   S.selDay = date;
-  S.openDays.add(date);
   renderView();
   if (S.view === 'home' && !t) {
-    if (freq) toast(`Tâche ajoutée : ${repeatLabel(freq, date).toLowerCase()}`);
-    else if (date !== ymd(new Date())) toast(`Tâche ajoutée pour ${fFull.format(parseYmd(date))}`);
+    if (freq) toast(`Ajouté : ${repeatLabel(freq, date).toLowerCase()}`);
+    else if (date !== ymd(new Date())) toast(`Ajouté pour ${fFull.format(parseYmd(date))}`);
   }
 }
 
@@ -1042,7 +1146,7 @@ async function addStarterTasks() {
   try { localStorage.setItem('repartitionApplied', '1'); } catch { /* rien */ }
   $('#menu-sheet').close();
   setView('month');
-  toast('Répartition en place ✓');
+  toast('Répartition en place.');
 }
 
 // ---------- Gestion des actions (Réglages) ----------
@@ -1056,7 +1160,6 @@ function renderActionsManager() {
   const list = actions();
   $('#actions-list').replaceChildren(...list.map((a, i) => h('li', {},
     h('span', { class: 'act-rank', text: i + 1 }),
-    h('span', { class: 'act-emoji', text: a.e }),
     h('span', { class: 'act-label', text: a.label }),
     h('button', {
       type: 'button', class: 'icon-btn small', 'aria-label': `Monter ${a.label}`, disabled: i === 0,
@@ -1096,20 +1199,18 @@ function svgArrow(kind) {
 function addAction(e) {
   e.preventDefault();
   const err = $('#act-error');
-  const emoji = $('#act-emoji').value.trim();
   const label = $('#act-label').value.trim().slice(0, 30);
   const rank = Number($('#act-rank').value);
   const fail = (m) => { err.textContent = m; err.hidden = false; };
   err.hidden = true;
-  if (!ONE_EMOJI_RE.test(emoji)) return fail('Mets un seul emoji (avec le clavier emoji du téléphone).');
-  if (!label) return fail('Donne un nom à l\'action.');
+  if (!label) return fail('Donne un nom au raccourci.');
   const list = actions();
-  if (list.some((a) => normalize(a.label) === normalize(label))) return fail('Cette action existe déjà.');
-  if (list.length >= 60) return fail('60 actions maximum.');
+  if (list.some((a) => normalize(a.label) === normalize(label))) return fail('Ce raccourci existe déjà.');
+  if (list.length >= 60) return fail('60 raccourcis maximum.');
   const l = [...list];
-  l.splice(Number.isFinite(rank) ? rank : l.length, 0, { e: emoji, label });
+  l.splice(Number.isFinite(rank) ? rank : l.length, 0, { e: '', label });
   saveActions(l);
-  $('#act-emoji').value = ''; $('#act-label').value = '';
+  $('#act-label').value = '';
   toast(`« ${label} » ajoutée en position ${l.findIndex((a) => a.label === label) + 1}`);
 }
 
@@ -1122,13 +1223,13 @@ function openActions() {
 
 function deleteTask() {
   const t = S.editing;
-  if (!t) return;
+  if (!t || !canEdit(t)) return;
   $('#task-sheet').close();
   // Jamais d'effacement définitif : la tâche est seulement masquée (récupérable)
   track(updateDoc(doc(db, 'tasks', t.id), {
     deleted: true, deletedAt: Date.now(), updatedAt: serverTimestamp(), updatedBy: S.uid,
   }));
-  toast('Tâche supprimée', {
+  toast('Supprimé', {
     label: 'Annuler',
     run: () => track(updateDoc(doc(db, 'tasks', t.id), {
       deleted: false, deletedAt: deleteField(), updatedAt: serverTimestamp(), updatedBy: S.uid,
@@ -1142,17 +1243,15 @@ function deleteTask() {
 const fLongDay = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 const fShortDay = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric' });
 
-function isMine(t) { return t.assignee === S.uid || t.assignee === 'both'; }
-
 function celebrateIfAllDone(ds) {
   if (ds !== ymd(new Date())) return;
   const mine = (tasksByDay(ds, ds).get(ds) || []).filter(isMine);
-  if (mine.length && mine.every((t) => isDone(t, ds))) toast('Tout est fait pour aujourd\'hui 🎉');
+  if (mine.length && mine.every((t) => isDone(t, ds))) toast('Tout est fait pour aujourd\'hui.');
 }
 
-function card(title, side, ...body) {
-  return h('section', { class: 'card' },
-    h('div', { class: 'card-head' }, h('h2', { text: title }), side || null),
+function block(title, side, ...body) {
+  return h('section', { class: 'block' },
+    h('div', { class: 'block-head' }, h('h2', { class: 'label', text: title }), side || null),
     ...body);
 }
 
@@ -1160,79 +1259,88 @@ function renderHome() {
   const now = new Date();
   const today = ymd(now);
   const me = S.members[S.uid];
-  $('#period').textContent = me?.name ? `Bonjour ${me.name}` : 'Bonjour';
-  $('#today-btn').hidden = true;
 
-  // --- Ma journée ---
+  // --- Ma journée (moi + ce qu'on fait à deux) ---
   const todayList = (tasksByDay(today, today).get(today) || []).filter(isMine);
   const doneToday = todayList.filter((t) => isDone(t, today)).length;
-  const overdueFrom = ymd(addDays(now, -14));
   const yesterday = ymd(addDays(now, -1));
   const overdue = [];
-  const past = tasksByDay(overdueFrom, yesterday);
   const lastMissed = new Map();
+  const past = tasksByDay(ymd(addDays(now, -14)), yesterday);
   for (const [ds, list] of [...past.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const t of list) {
-      if (!isMine(t) || isDone(t, ds)) continue;
+      if (!isMine(t) || isDone(t, ds) || !canEdit(t)) continue;
       const freq = freqOf(t);
       if (!freq) overdue.push([t, ds]);
-      // Tâches répétées : seulement la dernière oubliée, et pas les quotidiennes (elles reviennent demain)
+      // Ce qui se répète : seulement le dernier oubli, et pas le quotidien (ça revient demain)
       else if (freq !== 'daily') lastMissed.set(t.id, [t, ds]);
     }
   }
   const todayIds = new Set(todayList.map((t) => t.id));
   for (const [id, pair] of lastMissed) if (!todayIds.has(id)) overdue.push(pair);
   overdue.sort((a, b) => (a[1] < b[1] ? -1 : 1));
-  const progress = todayList.length ? Math.round((doneToday / todayList.length) * 100) : 0;
+  const lateText = (ds) => (ds === yesterday ? 'pas fait hier' : `pas fait ${fWeekday.format(parseYmd(ds))}`);
 
-  const myDay = card('Ma journée',
-    todayList.length ? h('span', { class: 'card-count', text: `${doneToday} / ${todayList.length}` }) : null,
-    todayList.length ? h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': progress, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Avancement du jour' },
-      h('i', { vars: { '--p': `${progress}%`, '--c': colorOf(S.uid) } })) : null,
-    todayList.length
-      ? taskList(todayList, today, 'home', (t) => ({ side: t.assignee === 'both' ? 'Nous deux' : '' }))
-      : h('p', { class: 'empty', text: 'Rien de prévu pour toi aujourd\'hui.' }),
-    overdue.length ? h('h3', { class: 'sub', text: `En retard (${overdue.length})` }) : null,
-    overdue.length ? h('ul', { class: 'tasks' }, overdue.map(([t, ds]) => taskRow(t, ds, { side: cap(fShortDay.format(parseYmd(ds))) }))) : null,
-    h('button', { type: 'button', class: 'btn-ghost', onclick: () => openTask(null, today) }, '+ Ajouter une tâche'));
+  const left = todayList.length - doneToday;
+  const next = todayList.find((t) => !isDone(t, today) && timeOf(t));
+  let summary;
+  if (!todayList.length) summary = 'rien de prévu pour toi aujourd\'hui.';
+  else if (!left) summary = 'tout est fait pour aujourd\'hui.';
+  else summary = `encore ${left} chose${left > 1 ? 's' : ''} à faire.${next ? ` Prochain : ${titleOf(next)} à ${timeOf(next)}.` : ''}`;
 
-  // --- Récap de la semaine ---
+  const head = h('div', { class: 'home-head' },
+    h('div', { class: 'hh-row' },
+      h('h1', { class: 'hh-day', text: cap(fWeekday.format(now)) }),
+      h('span', { class: 'hh-num', text: pad(now.getDate()) })),
+    h('div', { class: 'hh-sub' },
+      h('span', { class: 'label', text: `${fMonthOnly.format(now)} ${now.getFullYear()}` }),
+      h('span', { class: 'hh-week', 'aria-hidden': 'true' },
+        WEEKDAY_LETTERS.map((l, i) => h('span', { class: i === (now.getDay() + 6) % 7 ? 'is-today' : null, text: l })))));
+  const greet = h('p', { class: 'greet', text: `${me?.name ? `Bonjour ${me.name}` : 'Bonjour'} — ${summary}` });
+
+  const myDay = block('Aujourd\'hui',
+    todayList.length ? h('span', { class: 'count', text: `${doneToday} / ${todayList.length}` }) : null,
+    todayList.length ? taskList(todayList, today, 'home') : h('p', { class: 'empty', text: 'Rien de prévu. Profite.' }),
+    overdue.length ? h('ul', { class: 'rows' }, overdue.map(([t, ds]) => taskRow(t, ds, { late: lateText(ds) }))) : null);
+
+  // --- Côté de l'autre ---
+  const other = otherUid();
+  let otherBlock = null;
+  if (other) {
+    const list = (tasksByDay(today, today).get(today) || []).filter((t) => t.assignee === other);
+    otherBlock = block(`Côté ${nameOf(other)}`, h('i', { class: 'dot-p', vars: { '--c': colorOf(other) } }),
+      list.length ? h('ul', { class: 'rows' }, list.map((t) => {
+        const done = isDone(t, today);
+        return h('li', { class: `row simple${done ? ' is-done' : ''}${isPrivate(t) ? ' is-private' : ''}` },
+          h('button', { type: 'button', class: 'row-main', onclick: () => openOrExplain(t) },
+            h('span', { class: 'row-title', text: titleOf(t) })),
+          timeOf(t) ? h('span', { class: 'row-time', text: timeOf(t) }) : null);
+      })) : h('p', { class: 'empty', text: 'Rien de prévu aujourd\'hui.' }));
+  }
+
+  // --- Répartition de la semaine ---
   const wStart = mondayOf(now);
   const week = tasksByDay(ymd(wStart), ymd(addDays(wStart, 6)));
-  const stats = new Map([...orderedUids(), 'both'].map((k) => [k, { total: 0, done: 0 }]));
-  for (const [ds, list] of week) {
-    for (const t of list) {
-      const s = stats.get(t.assignee);
-      if (!s) continue;
-      s.total++; if (isDone(t, ds)) s.done++;
-    }
-  }
-  const other = otherUid();
-  const otherToday = other ? (tasksByDay(today, today).get(today) || []).filter((t) => t.assignee === other) : [];
-  const recapRows = [...stats.entries()].filter(([k, s]) => k !== 'both' || s.total).map(([k, s]) => h('li', {},
-    h('i', { class: k === 'both' ? 'both' : null, vars: whoVars(k) }),
-    h('span', { class: 'r-name', text: k === S.uid ? `${nameOf(k)} (toi)` : whoLabel(k) }),
-    h('span', { class: 'r-bar' }, h('b', { vars: { '--p': `${s.total ? Math.round((s.done / s.total) * 100) : 0}%`, ...whoVars(k) }, class: k === 'both' ? 'both' : null })),
-    h('span', { class: 'r-count', text: `${s.done}/${s.total}` })));
-  const recap = card('Cette semaine', null,
-    h('ul', { class: 'recap' }, recapRows),
-    other ? h('p', { class: 'small muted', text: otherToday.length
-      ? `${nameOf(other)} a ${otherToday.length} tâche${otherToday.length > 1 ? 's' : ''} aujourd'hui (${otherToday.filter((t) => isDone(t, today)).length} faite${otherToday.filter((t) => isDone(t, today)).length > 1 ? 's' : ''}).`
-      : `${nameOf(other)} n'a rien de prévu aujourd'hui.` }) : null);
+  const stats = [...orderedUids(), 'both'].map((k) => {
+    let total = 0, done = 0;
+    for (const [ds, list] of week) for (const t of list) if (t.assignee === k) { total++; if (isDone(t, ds)) done++; }
+    return { k, total, done };
+  }).filter((x) => x.k !== 'both' || x.total);
+  const recap = block('Cette semaine', null, recapList(stats));
 
   // --- Rappels ---
   const notes = [...S.notes.values()].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   const reminders = notes.filter((n) => n.kind === 'reminder').sort((a, b) => Number(a.done) - Number(b.done));
   const doneCount = reminders.filter((n) => n.done).length;
-  const reminderCard = card('Rappels',
+  const reminderBlock = block('Rappels',
     doneCount ? h('button', { type: 'button', class: 'link-btn', onclick: clearDoneReminders, text: 'Effacer les faits' }) : null,
-    reminders.length ? h('ul', { class: 'checklist' }, reminders.map((n) => h('li', { class: n.done ? 'is-done' : null },
+    reminders.length ? h('ul', { class: 'rows' }, reminders.map((n) => h('li', { class: `row simple${n.done ? ' is-done' : ''}` },
       h('button', {
-        type: 'button', class: 'check small', role: 'checkbox', 'aria-checked': String(!!n.done),
-        'aria-label': `${n.text} : ${n.done ? 'fait' : 'à faire'}`, vars: { '--c': colorOf(n.createdBy) },
+        type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(!!n.done),
+        'aria-label': `${n.text} : ${n.done ? 'fait' : 'à faire'}`,
         onclick: () => updateNote(n, { done: !n.done }),
       }),
-      h('button', { type: 'button', class: 'note-text', onclick: () => openNote(n), text: n.text })))) : h('p', { class: 'empty', text: 'Aucun rappel. Les choses à ne pas oublier, à cocher quand c\'est fait.' }),
+      h('button', { type: 'button', class: 'note-text', onclick: () => openNote(n), text: n.text })))) : null,
     h('form', { class: 'quick-add', onsubmit: (e) => {
       e.preventDefault();
       const input = e.target.querySelector('input');
@@ -1246,16 +1354,24 @@ function renderHome() {
 
   // --- Notes partagées ---
   const shared = notes.filter((n) => n.kind === 'note').reverse();
-  const notesCard = card('Notes partagées',
+  const notesBlock = block('Notes',
     h('button', { type: 'button', class: 'link-btn', onclick: () => openNote(null), text: '+ Note' }),
-    shared.length ? h('div', { class: 'notes' }, shared.map((n) => h('button', { type: 'button', class: 'note', vars: { '--c': colorOf(n.createdBy) }, onclick: () => openNote(n) },
+    shared.length ? h('ul', { class: 'notes' }, shared.map((n) => h('li', {}, h('button', { type: 'button', class: 'note', onclick: () => openNote(n) },
       h('span', { class: 'note-body', text: n.text }),
-      h('span', { class: 'note-meta', text: `${nameOf(n.createdBy)} · ${fDayMonth.format(new Date(n.createdAt || Date.now()))}` }))))
-      : h('p', { class: 'empty', text: 'Codes, idées, infos utiles… tout ce que vous voulez partager.' }));
+      h('span', { class: 'note-meta', text: `${nameOf(n.createdBy)} · ${fDayMonth.format(new Date(n.createdAt || Date.now()))}` })))))
+      : h('p', { class: 'empty', text: 'Codes, idées, infos utiles à partager.' }));
 
-  $('#home').replaceChildren(
-    h('p', { class: 'home-date', text: cap(fLongDay.format(now)) }),
-    myDay, recap, reminderCard, notesCard);
+  $('#home').replaceChildren(head, greet, myDay, otherBlock, recap, reminderBlock, notesBlock);
+}
+
+function renderBudget() {
+  $('#budget').replaceChildren(
+    pageTitle('Budget'),
+    h('p', { class: 'soon', text: 'Cette page arrive bientôt. En attendant, les échéances (loyer, factures…) peuvent aller dans le calendrier, catégorie Budget.' }));
+}
+
+function pageTitle(text) {
+  return h('div', { class: 'page-title' }, h('h1', { text }), h('span', { class: 'navline', 'aria-hidden': 'true' }));
 }
 
 function plusIcon() {
@@ -1355,48 +1471,42 @@ function setCurrentStore(id) {
 }
 
 function renderShopping() {
-  $('#period').textContent = 'Courses';
-  $('#today-btn').hidden = true;
   const items = [...S.shopping.values()];
   const stores = storeList();
   const known = new Set(stores.map((s) => s.id));
   const cur = currentStore();
 
-  // Ajout rapide + choix du magasin
-  const addCard = h('section', { class: 'card shop-add' },
-    h('form', { class: 'quick-add', onsubmit: (e) => {
-      e.preventDefault();
-      const input = e.target.querySelector('input');
-      const text = input.value.trim();
-      if (!text) return;
-      createItem(text, currentStore());
-      input.value = '';
-      input.focus();
-    } },
-    h('input', { type: 'text', id: 'shop-input', maxlength: 200, placeholder: 'Ajouter un article…', 'aria-label': 'Nouvel article', enterkeyhint: 'done', autocomplete: 'off' }),
-    h('button', { type: 'submit', class: 'icon-btn', 'aria-label': 'Ajouter l\'article' }, plusIcon())),
-    h('div', { class: 'store-chips', role: 'radiogroup', 'aria-label': 'Magasin du prochain article' },
-      [{ id: NO_STORE, name: 'Sans magasin' }, ...stores].map((s) => h('button', {
-        type: 'button', role: 'radio', class: 'chip', 'aria-checked': String(s.id === cur),
-        onclick: () => setCurrentStore(s.id), text: s.name,
-      })),
-      h('button', { type: 'button', class: 'chip chip-add', onclick: openStores, text: stores.length ? 'Magasins…' : '+ Magasin' })));
+  const add = h('form', { class: 'quick-add', onsubmit: (e) => {
+    e.preventDefault();
+    const input = e.target.querySelector('input');
+    const text = input.value.trim();
+    if (!text) return;
+    createItem(text, currentStore());
+    input.value = '';
+    input.focus();
+  } },
+  h('input', { type: 'text', id: 'shop-input', maxlength: 200, placeholder: 'Ajouter un article…', 'aria-label': 'Nouvel article', enterkeyhint: 'done', autocomplete: 'off' }),
+  h('button', { type: 'submit', class: 'icon-btn', 'aria-label': 'Ajouter l\'article' }, plusIcon()));
+  const storeOpts = h('div', { class: 'store-opts', role: 'radiogroup', 'aria-label': 'Magasin du prochain article' },
+    [{ id: NO_STORE, name: 'Sans magasin' }, ...stores].map((st) => h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(st.id === cur),
+      onclick: () => setCurrentStore(st.id), text: st.name,
+    })),
+    h('button', { type: 'button', class: 'store-edit', onclick: openStores, text: stores.length ? 'Magasins' : '+ Magasin' }));
 
   // Groupes : magasins dans l'ordre choisi, puis « Sans magasin »
-  const groups = [...stores.map((s) => ({ id: s.id, name: s.name })), { id: NO_STORE, name: 'Sans magasin' }];
+  const groups = [...stores.map((st) => ({ id: st.id, name: st.name })), { id: NO_STORE, name: 'Sans magasin' }];
   const sections = [];
   for (const g of groups) {
     const list = items.filter((it) => (known.has(it.store) ? it.store : NO_STORE) === g.id)
       .sort((a, b) => Number(a.done) - Number(b.done) || (a.createdAt || 0) - (b.createdAt || 0));
     if (!list.length) continue;
     const left = list.filter((it) => !it.done).length;
-    sections.push(h('section', { class: 'card shop-group' },
-      h('div', { class: 'card-head' }, h('h2', { text: g.name }),
-        h('span', { class: 'card-count', text: left ? `${left} à prendre` : 'Tout est pris ✓' })),
-      h('ul', { class: 'checklist' }, list.map((it) => h('li', { class: it.done ? 'is-done' : null },
+    sections.push(block(g.name, h('span', { class: 'count', text: left ? `${left} à prendre` : 'tout est pris' }),
+      h('ul', { class: 'rows' }, list.map((it) => h('li', { class: `row simple${it.done ? ' is-done' : ''}` },
         h('button', {
-          type: 'button', class: 'check small', role: 'checkbox', 'aria-checked': String(!!it.done),
-          'aria-label': `${it.text} : ${it.done ? 'pris' : 'à prendre'}`, vars: { '--c': 'var(--accent)' },
+          type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(!!it.done),
+          'aria-label': `${it.text} : ${it.done ? 'pris' : 'à prendre'}`,
           onclick: () => updateItem(it, { done: !it.done }),
         }),
         h('button', { type: 'button', class: 'note-text', onclick: () => openItem(it), text: it.text }))))));
@@ -1404,9 +1514,11 @@ function renderShopping() {
 
   const checked = items.filter((it) => it.done).length;
   $('#shop').replaceChildren(
-    addCard,
-    ...(sections.length ? sections : [h('p', { class: 'empty center-text', text: 'La liste est vide. Ajoutez un article ci-dessus.' })]),
-    ...(checked ? [h('button', { type: 'button', class: 'btn-ghost', onclick: clearCheckedItems, text: `Retirer les articles pris (${checked})` })] : []),
+    pageTitle('Courses'),
+    add,
+    storeOpts,
+    ...(sections.length ? sections : [h('p', { class: 'empty', text: 'La liste est vide.' })]),
+    ...(checked ? [h('button', { type: 'button', class: 'btn-text left', onclick: clearCheckedItems, text: `Retirer les articles pris (${checked})` })] : []),
   );
 }
 
@@ -1562,6 +1674,17 @@ async function collectData(fromServer) {
   return { app: 'maison', format: 3, dataVersion: DATA_VERSION, exportedAt: new Date().toISOString(), members, tasks, notes, actions: actionsList, shopping, stores: storesList };
 }
 
+// Mes éléments privés (titre et commentaire). Ils ne vont jamais dans les copies partagées.
+async function collectSecrets(fromServer) {
+  const get = fromServer ? getDocsFromServer : getDocs;
+  const out = {};
+  try {
+    const snap = await get(query(collection(db, 'secrets'), where('owner', '==', S.uid)));
+    snap.forEach((d) => { const x = d.data(); out[d.id] = { title: x.title, comment: x.comment || '' }; });
+  } catch (e) { console.warn('Éléments privés non lus', e); }
+  return out;
+}
+
 function backupDoc(data, kind) {
   const json = JSON.stringify(data);
   if (json.length > MAX_BACKUP_CHARS) throw new Error('backup-too-large');
@@ -1585,6 +1708,7 @@ async function dailyBackup() {
       S.lastBackupAt = new Date();
     }
     backupDoneFor = today;
+    await privateBackup(today);
     await cleanupOldBackups();
   } catch (e) {
     // Si l'autre téléphone a fait la copie au même moment, c'est normal d'être refusé ici
@@ -1595,6 +1719,20 @@ async function dailyBackup() {
   }
 }
 
+// Copie du jour de mes éléments privés, lisible par moi seul
+async function privateBackup(day) {
+  try {
+    const ref = doc(db, 'privateBackups', `${S.uid}_${day}`);
+    const existing = await getDocFromServer(ref);
+    if (existing.exists()) return;
+    const secrets = await collectSecrets(true);
+    if (!Object.keys(secrets).length) return;
+    const json = JSON.stringify(secrets);
+    if (json.length > MAX_BACKUP_CHARS) return;
+    await setDoc(ref, { owner: S.uid, createdAt: serverTimestamp(), count: Object.keys(secrets).length, json, v: 1 });
+  } catch (e) { console.warn('Copie privée non faite', e); }
+}
+
 async function cleanupOldBackups() {
   const limitDate = Timestamp.fromMillis(Date.now() - (BACKUP_KEEP_DAYS + 1) * 86400000);
   const old = await getDocsFromServer(query(collection(db, 'backups'), where('createdAt', '<', limitDate)));
@@ -1602,12 +1740,23 @@ async function cleanupOldBackups() {
   const b = writeBatch(db);
   old.forEach((d) => b.delete(d.ref));
   await b.commit();
+  try {
+    // Filtre sur la date fait ici : pas besoin d'index composé dans Firestore
+    const mine = await getDocsFromServer(query(collection(db, 'privateBackups'), where('owner', '==', S.uid)));
+    const old2 = mine.docs.filter((d) => (toMillis(d.data().createdAt) || Date.now()) < limitDate.toMillis());
+    if (!old2.length) return;
+    const p = writeBatch(db);
+    old2.forEach((d) => p.delete(d.ref));
+    await p.commit();
+  } catch { /* pas grave : on réessaiera demain */ }
 }
 
 // --- Télécharger une copie sur l'appareil ---
 async function exportFile() {
   let data;
   try { data = await collectData(S.online); } catch { data = await collectData(false); }
+  data.secrets = await collectSecrets(S.online);
+  data.secretsOwner = S.uid;
   const name = `maison-sauvegarde-${ymd(new Date())}.json`;
   const file = new File([JSON.stringify(data, null, 2)], name, { type: 'application/json' });
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
@@ -1627,7 +1776,7 @@ async function exportFile() {
 function rememberExport() {
   try { localStorage.setItem('lastExport', String(Date.now())); } catch { /* rien */ }
   renderBackupInfo();
-  toast('Copie téléchargée ✓');
+  toast('Copie téléchargée.');
 }
 
 // --- Réimporter un fichier ---
@@ -1651,15 +1800,19 @@ function cleanTask(t, validUids) {
       }
     }
   }
+  const priv = t.private === true && assignee !== 'both';
   const out = {
-    title: t.title.trim().slice(0, 120), date: t.date, assignee, completions,
+    title: priv ? PRIVATE_TITLE : t.title.trim().slice(0, 120), date: t.date, assignee, completions,
     repeat: t.repeat && typeof t.repeat === 'object' && REPEATS.some(([k]) => k && k === t.repeat.freq) ? { freq: t.repeat.freq } : null,
+    category: CAT_KEYS.includes(t.category) ? t.category : 'menage',
+    time: typeof t.time === 'string' && /^\d{2}:\d{2}$/.test(t.time) ? t.time : '',
+    private: priv,
     deleted: !!t.deleted,
     createdBy: validUids.includes(t.createdBy) ? t.createdBy : S.uid,
     createdAt: typeof t.createdAt === 'number' ? t.createdAt : Date.now(),
     v: DATA_VERSION,
   };
-  if (typeof t.comment === 'string' && t.comment.trim()) out.comment = t.comment.trim().slice(0, 500);
+  if (!priv && typeof t.comment === 'string' && t.comment.trim()) out.comment = t.comment.trim().slice(0, 500);
   if (out.deleted) out.deletedAt = typeof t.deletedAt === 'number' ? t.deletedAt : Date.now();
   return out;
 }
@@ -1697,12 +1850,12 @@ function cleanStores(list) {
 
 function cleanActions(list) {
   if (!Array.isArray(list)) return null;
-  const out = list.filter((a) => a && typeof a.e === 'string' && ONE_EMOJI_RE.test(a.e) && typeof a.label === 'string' && a.label.trim())
+  const out = list.filter((a) => a && typeof a.e === 'string' && (a.e === '' || ONE_EMOJI_RE.test(a.e)) && typeof a.label === 'string' && a.label.trim())
     .slice(0, 60).map((a) => ({ e: a.e, label: a.label.trim().slice(0, 30) }));
   return out.length ? out : null;
 }
 
-async function restoreFrom(data, label) {
+async function restoreFrom(data, label, backupId) {
   if (!S.online) { toast('Connecte-toi à internet pour restaurer.'); return; }
   const entries = Object.entries(data.tasks || {});
   const visible = entries.filter(([, t]) => !t?.deleted).length;
@@ -1725,14 +1878,35 @@ async function restoreFrom(data, label) {
     const validUids = Object.keys(S.members);
     const ops = [];
     const keep = new Set();
+    // Les éléments privés de l'autre ne peuvent être modifiés que par lui : on les laisse tels quels
+    const othersPrivate = (t) => t && t.private === true && t.assignee !== S.uid;
     for (const [id, t] of entries) {
       const clean = cleanTask(t, validUids);
       if (!clean || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) continue;
       keep.add(id);
+      if (othersPrivate(clean) || othersPrivate(current.tasks[id])) continue;
       ops.push((b) => b.set(doc(db, 'tasks', id), { ...clean, updatedAt: serverTimestamp(), updatedBy: S.uid }));
     }
+    // Mes éléments privés : depuis le fichier, ou depuis ma copie privée du même jour
+    let secrets = data.secretsOwner === S.uid && data.secrets && typeof data.secrets === 'object' ? data.secrets : null;
+    if (!secrets && backupId) {
+      try {
+        const pb = await getDocFromServer(doc(db, 'privateBackups', `${S.uid}_${backupId.slice(0, 10)}`));
+        if (pb.exists()) secrets = JSON.parse(pb.data().json);
+      } catch { /* pas de copie privée ce jour-là */ }
+    }
+    if (secrets) {
+      for (const [id, x] of Object.entries(secrets)) {
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !x || typeof x.title !== 'string' || !x.title.trim()) continue;
+        ops.push((b) => b.set(doc(db, 'secrets', id), {
+          owner: S.uid, title: x.title.trim().slice(0, 120),
+          comment: typeof x.comment === 'string' ? x.comment.slice(0, 500) : '',
+          updatedAt: serverTimestamp(), v: DATA_VERSION,
+        }));
+      }
+    }
     for (const [id, t] of Object.entries(current.tasks)) {
-      if (!keep.has(id) && !t.deleted) {
+      if (!keep.has(id) && !t.deleted && !othersPrivate(t)) {
         ops.push((b) => b.update(doc(db, 'tasks', id), { deleted: true, deletedAt: Date.now(), updatedAt: serverTimestamp(), updatedBy: S.uid }));
       }
     }
@@ -1778,7 +1952,7 @@ async function restoreFrom(data, label) {
     }
     S.lastSaved = new Date();
     $('#menu-sheet').close();
-    toast('Copie restaurée ✓');
+    toast('Copie restaurée.');
   } catch (e) {
     console.error(e);
     toast('La restauration n\'a pas pu aller au bout. L\'état d\'avant est gardé dans les copies en ligne.');
@@ -1806,7 +1980,7 @@ async function renderBackupList() {
           onclick: () => {
             let data;
             try { data = JSON.parse(b.json); } catch { toast('Cette copie est illisible.'); return; }
-            restoreFrom(data, `Copie du ${fFull.format(at)} à ${fTime.format(at)}`);
+            restoreFrom(data, `Copie du ${fFull.format(at)} à ${fTime.format(at)}`, d.id);
           },
         }));
     }));
@@ -1820,7 +1994,7 @@ function renderBackupInfo() {
   let last = null;
   try { last = Number(localStorage.getItem('lastExport')) || null; } catch { /* rien */ }
   const parts = [];
-  parts.push(S.lastBackupAt ? `Copie en ligne du jour : faite ✓` : 'Copie en ligne du jour : en attente de connexion.');
+  parts.push(S.lastBackupAt ? 'Copie en ligne du jour : faite.' : 'Copie en ligne du jour : en attente de connexion.');
   parts.push(last ? `Dernier fichier téléchargé sur cet appareil : ${fFull.format(new Date(last))}.` : 'Aucun fichier téléchargé sur cet appareil pour l\'instant.');
   $('#backup-info').textContent = parts.join(' ');
 }
@@ -1870,7 +2044,7 @@ async function changePassword(e) {
     await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, cur));
     await updatePassword(user, next);
     $('#password-dialog').close();
-    toast('Mot de passe changé ✓');
+    toast('Mot de passe changé.');
   } catch (x) {
     switch (x?.code) {
       case 'auth/invalid-credential':
@@ -1951,13 +2125,15 @@ function bindUi() {
     enterMain();
   });
 
-  // Navigation semaine
+  // Onglets et calendrier
+  $('#tab-home').addEventListener('click', () => setView('home'));
+  $('#tab-cal').addEventListener('click', () => setView(S.calView || 'week'));
+  $('#tab-shop').addEventListener('click', () => setView('shop'));
+  $('#tab-budget').addEventListener('click', () => setView('budget'));
   $('#prev-btn').addEventListener('click', () => goStep(-1));
   $('#next-btn').addEventListener('click', () => goStep(1));
   $('#today-btn').addEventListener('click', goToday);
-  $('#view-home').addEventListener('click', () => setView('home'));
   $('#view-week').addEventListener('click', () => setView('week'));
-  $('#view-shop').addEventListener('click', () => setView('shop'));
   $('#item-form').addEventListener('submit', saveItem);
   $('#item-cancel').addEventListener('click', () => $('#item-dialog').close());
   $('#item-delete').addEventListener('click', () => { $('#item-dialog').close(); if (S.editingItem) softDeleteItems([S.editingItem], 'Article retiré'); });
@@ -1996,6 +2172,7 @@ function bindUi() {
   $('#fab').addEventListener('click', () => {
     const today = new Date();
     if (S.view === 'month') { openTask(null, S.selDay); return; }
+    if (S.view !== 'week') { openTask(null, ymd(today)); return; }
     const inWeek = ymd(mondayOf(today)) === ymd(S.weekStart);
     openTask(null, inWeek ? ymd(today) : ymd(S.weekStart));
   });
@@ -2011,10 +2188,12 @@ function bindUi() {
     $('#task-comment').focus();
   });
   $('#task-title').addEventListener('input', (e) => {
-    if (S.emojiManual) return;
-    const guess = suggestEmoji(e.target.value);
-    if (guess !== S.pickedEmoji) { S.pickedEmoji = guess; renderEmojiPicker(); }
+    // Ménage : l'icône des anciennes versions est devinée et gardée dans les données (pas affichée)
+    if (!S.emojiManual) S.pickedEmoji = pickedCat() === 'menage' ? suggestEmoji(e.target.value) : '';
+    renderShortcuts();
   });
+  $('#task-lock').addEventListener('click', () => { S.lockOn = !S.lockOn; renderLock(); renderShortcuts(); });
+  $('#task-time').addEventListener('change', renderLock);
   $('#task-cancel').addEventListener('click', () => $('#task-sheet').close());
   $('#task-delete').addEventListener('click', deleteTask);
 

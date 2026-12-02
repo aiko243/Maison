@@ -2,18 +2,23 @@
 // Il ne garde QUE le code de l'app (pages, styles, scripts), jamais vos données.
 // Vos données sont gérées à part par Firebase : une mise à jour de l'app ne peut pas les effacer.
 
-const VERSION = 'maison-2.6.1';
+const VERSION = 'maison-3.0.0';
 const SHELL = [
   './',
   './index.html',
-  './style.css',
-  './app.js',
-  './theme-init.js',
+  './style.css?v=3.0.0',
+  './app.js?v=3.0.0',
+  './theme-init.js?v=3.0.0',
   './firebase-config.js',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/apple-touch-icon.png',
+  './fonts/newsreader.woff',
+  './fonts/newsreader-italic.woff',
+  './fonts/barlow-sc-regular.woff',
+  './fonts/barlow-sc-medium.woff',
+  './fonts/barlow-sc-semibold.woff',
 ];
 
 self.addEventListener('install', (event) => {
