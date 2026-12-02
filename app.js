@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.0.1';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -52,7 +52,8 @@ const S = {
   notes: new Map(),     // notes partagées et rappels
   shopping: new Map(),  // liste de courses
   stores: null,         // magasins, dans l'ordre choisi
-  shopStore: (() => { try { return localStorage.getItem('shopStore') || ''; } catch { return ''; } })(),
+  // Onglet choisi dans les courses : '*' = tous, '' = sans magasin, sinon l'id du magasin
+  shopStore: (() => { try { const v = localStorage.getItem('shopTab'); return v === null ? '*' : (v === '-' ? '' : v); } catch { return '*'; } })(),
   actions: null,        // liste des actions (icône + nom), null = liste par défaut
   pend: {},             // écritures en attente, par liste
   openDays: new Set(),  // jours ouverts dans la vue semaine
@@ -1460,13 +1461,19 @@ function saveNote(e) {
 const NO_STORE = '';
 function storeList() { return S.stores || []; }
 function storeName(id) { return storeList().find((s) => s.id === id)?.name || 'Sans magasin'; }
-function currentStore() {
+const ALL_STORES = '*';
+function currentTab() {
   const id = S.shopStore;
-  return storeList().some((s) => s.id === id) ? id : NO_STORE;
+  return id === ALL_STORES || id === NO_STORE || storeList().some((s) => s.id === id) ? id : ALL_STORES;
+}
+// Magasin donné à un nouvel article : celui de l'onglet ouvert (aucun sur « Tous »)
+function currentStore() {
+  const t = currentTab();
+  return t === ALL_STORES ? NO_STORE : t;
 }
 function setCurrentStore(id) {
   S.shopStore = id;
-  try { localStorage.setItem('shopStore', id); } catch { /* rien */ }
+  try { localStorage.setItem('shopTab', id === NO_STORE ? '-' : id); } catch { /* rien */ }
   renderShopping();
 }
 
@@ -1474,7 +1481,10 @@ function renderShopping() {
   const items = [...S.shopping.values()];
   const stores = storeList();
   const known = new Set(stores.map((s) => s.id));
-  const cur = currentStore();
+  const tab = currentTab();
+  const storeOf = (it) => (known.has(it.store) ? it.store : NO_STORE);
+  const groups = [...stores.map((st) => ({ id: st.id, name: st.name })), { id: NO_STORE, name: 'Sans magasin' }];
+  const tabName = tab === ALL_STORES ? '' : (groups.find((g) => g.id === tab)?.name || '');
 
   const add = h('form', { class: 'quick-add', onsubmit: (e) => {
     e.preventDefault();
@@ -1485,40 +1495,50 @@ function renderShopping() {
     input.value = '';
     input.focus();
   } },
-  h('input', { type: 'text', id: 'shop-input', maxlength: 200, placeholder: 'Ajouter un article…', 'aria-label': 'Nouvel article', enterkeyhint: 'done', autocomplete: 'off' }),
+  h('input', {
+    type: 'text', id: 'shop-input', maxlength: 200, enterkeyhint: 'done', autocomplete: 'off', 'aria-label': 'Nouvel article',
+    placeholder: tab === ALL_STORES || tab === NO_STORE ? 'Ajouter un article…' : `Ajouter chez ${tabName}…`,
+  }),
   h('button', { type: 'submit', class: 'icon-btn', 'aria-label': 'Ajouter l\'article' }, plusIcon()));
-  const storeOpts = h('div', { class: 'store-opts', role: 'radiogroup', 'aria-label': 'Magasin du prochain article' },
-    [{ id: NO_STORE, name: 'Sans magasin' }, ...stores].map((st) => h('button', {
-      type: 'button', role: 'radio', 'aria-checked': String(st.id === cur),
-      onclick: () => setCurrentStore(st.id), text: st.name,
-    })),
+
+  // Onglets : Tous, chaque magasin, Sans magasin. Le chiffre = ce qui reste à prendre.
+  const left = (id) => items.filter((it) => !it.done && (id === ALL_STORES || storeOf(it) === id)).length;
+  const tabs = [{ id: ALL_STORES, name: 'Tous' }, ...groups].filter((g) => g.id !== NO_STORE || tab === NO_STORE || left(NO_STORE) || items.some((it) => storeOf(it) === NO_STORE));
+  const storeOpts = h('div', { class: 'store-opts', role: 'tablist', 'aria-label': 'Magasins' },
+    tabs.map((g) => h('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(g.id === tab),
+      onclick: () => setCurrentStore(g.id),
+    }, h('span', { class: 'nm', text: g.name }), left(g.id) ? h('span', { class: 'cnt', text: left(g.id) }) : null)),
     h('button', { type: 'button', class: 'store-edit', onclick: openStores, text: stores.length ? 'Magasins' : '+ Magasin' }));
 
-  // Groupes : magasins dans l'ordre choisi, puis « Sans magasin »
-  const groups = [...stores.map((st) => ({ id: st.id, name: st.name })), { id: NO_STORE, name: 'Sans magasin' }];
   const sections = [];
   for (const g of groups) {
-    const list = items.filter((it) => (known.has(it.store) ? it.store : NO_STORE) === g.id)
+    if (tab !== ALL_STORES && g.id !== tab) continue;
+    const list = items.filter((it) => storeOf(it) === g.id)
       .sort((a, b) => Number(a.done) - Number(b.done) || (a.createdAt || 0) - (b.createdAt || 0));
     if (!list.length) continue;
-    const left = list.filter((it) => !it.done).length;
-    sections.push(block(g.name, h('span', { class: 'count', text: left ? `${left} à prendre` : 'tout est pris' }),
-      h('ul', { class: 'rows' }, list.map((it) => h('li', { class: `row simple${it.done ? ' is-done' : ''}` },
-        h('button', {
-          type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(!!it.done),
-          'aria-label': `${it.text} : ${it.done ? 'pris' : 'à prendre'}`,
-          onclick: () => updateItem(it, { done: !it.done }),
-        }),
-        h('button', { type: 'button', class: 'note-text', onclick: () => openItem(it), text: it.text }))))));
+    const n = list.filter((it) => !it.done).length;
+    const rows = h('ul', { class: 'rows' }, list.map((it) => h('li', { class: `row simple${it.done ? ' is-done' : ''}` },
+      h('button', {
+        type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(!!it.done),
+        'aria-label': `${it.text} : ${it.done ? 'pris' : 'à prendre'}`,
+        onclick: () => updateItem(it, { done: !it.done }),
+      }),
+      h('button', { type: 'button', class: 'note-text', onclick: () => openItem(it), text: it.text }))));
+    // Sur l'onglet d'un magasin, pas besoin de répéter son nom
+    sections.push(tab === ALL_STORES
+      ? block(g.name, h('span', { class: 'count', text: n ? `${n} à prendre` : 'tout est pris' }), rows)
+      : h('section', { class: 'block' }, rows));
   }
 
-  const checked = items.filter((it) => it.done).length;
+  const shown = items.filter((it) => tab === ALL_STORES || storeOf(it) === tab);
+  const checked = shown.filter((it) => it.done).length;
   $('#shop').replaceChildren(
     pageTitle('Courses'),
-    add,
     storeOpts,
-    ...(sections.length ? sections : [h('p', { class: 'empty', text: 'La liste est vide.' })]),
-    ...(checked ? [h('button', { type: 'button', class: 'btn-text left', onclick: clearCheckedItems, text: `Retirer les articles pris (${checked})` })] : []),
+    add,
+    ...(sections.length ? sections : [h('p', { class: 'empty', text: tab === ALL_STORES ? 'La liste est vide.' : `Rien à prendre${tabName ? ` chez ${tabName}` : ''}.` })]),
+    ...(checked ? [h('button', { type: 'button', class: 'btn-text left', onclick: () => clearCheckedItems(tab), text: `Retirer les articles pris (${checked})` })] : []),
   );
 }
 
@@ -1557,8 +1577,10 @@ function softDeleteItems(list, message) {
   });
 }
 
-function clearCheckedItems() {
-  const done = [...S.shopping.values()].filter((it) => it.done);
+function clearCheckedItems(tab = ALL_STORES) {
+  const known = new Set(storeList().map((st) => st.id));
+  const done = [...S.shopping.values()].filter((it) => it.done
+    && (tab === ALL_STORES || (known.has(it.store) ? it.store : NO_STORE) === tab));
   if (done.length) softDeleteItems(done, `${done.length} article${done.length > 1 ? 's' : ''} retiré${done.length > 1 ? 's' : ''}`);
 }
 
