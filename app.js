@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.3.1';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -1421,6 +1421,9 @@ function renderBudgetSafe() {
 }
 
 function moneyInput(value, label, onSave) {
+  return h('span', { class: 'money-box' }, moneyField(value, label, onSave), h('span', { class: 'eur', text: '€' }));
+}
+function moneyField(value, label, onSave) {
   return h('input', {
     type: 'text', inputmode: 'decimal', class: 'money-in', value: toInput(value), placeholder: '0', 'aria-label': label,
     enterkeyhint: 'done', autocomplete: 'off',
@@ -1442,64 +1445,49 @@ function renderBudget() {
   const fixed = Array.isArray(B.fixed) ? B.fixed.filter((f) => f && typeof f.label === 'string') : [];
   const groceries = cents(B.groceries);
   const mk = monthKey(S.budgetMonth);
+  const isNow = mk === monthKey(new Date());
+  const monthName = fMonthOnly.format(S.budgetMonth);
   const spends = [...S.spends.values()].filter((x) => typeof x.date === 'string' && x.date.startsWith(mk))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || 0) - (b.createdAt || 0)));
 
   const sumFixed = fixed.reduce((n, f) => n + cents(f.amount), 0);
   const sumSpends = spends.reduce((n, x) => n + cents(x.amount), 0);
-  const base = sumFixed + groceries;
-  const total = base + sumSpends;
+  const total = sumFixed + groceries + sumSpends;
   const revenue = uids.reduce((n, u) => n + cents(incomes[u]), 0);
   const ready = uids.length === 2 && uids.every((u) => cents(incomes[u]) > 0);
-
+  const pctOf = (u) => (revenue ? Math.round((cents(incomes[u]) / revenue) * 1000) / 10 : 0);
+  const fmtPct = (n) => `${String(n).replace('.', ',')} %`;
   // Part de chacun : le même pourcentage de son salaire. Le second prend le reste, pour tomber juste.
-  const share = (amount) => {
-    if (!ready) return {};
-    const first = Math.round((amount * cents(incomes[uids[0]])) / revenue);
-    return { [uids[0]]: first, [uids[1]]: amount - first };
-  };
-  const partBase = share(base), partSp = share(sumSpends);
+  const part = {};
+  if (ready) {
+    part[uids[0]] = Math.round((total * cents(incomes[uids[0]])) / revenue);
+    part[uids[1]] = total - part[uids[0]];
+  }
+  const step = (n, title, side, ...body) => h('section', { class: 'block step' },
+    h('div', { class: 'block-head' }, h('h2', { class: 'label' }, h('span', { class: 'step-n', text: n }), title), side || null),
+    ...body);
 
-  // --- Le résultat du mois ---
-  const isNow = mk === monthKey(new Date());
+  // --- Mois affiché ---
   const monthNav = h('div', { class: 'navrow budget-nav' },
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Mois précédent', onclick: () => { S.budgetMonth = addMonths(S.budgetMonth, -1); renderBudget(); } }, chevron('M15 5l-7 7 7 7')),
-    h('span', { class: 'period', text: fMonthOnly.format(S.budgetMonth) }),
+    h('span', { class: 'period', text: monthName }),
     h('span', { class: 'navline', 'aria-hidden': 'true' }),
     h('span', { class: 'label muted', text: S.budgetMonth.getFullYear() }),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Mois suivant', onclick: () => { S.budgetMonth = addMonths(S.budgetMonth, 1); renderBudget(); } }, chevron('M9 5l7 7-7 7')));
+  const intro = h('p', { class: 'budget-intro', text: 'Remplissez les cases des étapes 1 et 2. L\'étape 3 calcule ce que chacun verse sur le compte commun.' });
 
-  let result;
-  if (!ready) {
-    result = h('p', { class: 'empty', text: 'Renseignez vos deux revenus plus bas : le partage se calcule tout seul.' });
-  } else {
-    result = h('div', { class: 'split' }, uids.map((u) => {
-      const inc = cents(incomes[u]);
-      const pay = (partBase[u] || 0) + (partSp[u] || 0);
-      const pct = Math.round((inc / revenue) * 1000) / 10;
-      return h('div', { class: 'split-col' },
-        h('div', { class: 'split-who' }, h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }), h('span', { text: nameOf(u) }), h('span', { class: 'split-pct', text: `${String(pct).replace('.', ',')} %` })),
-        h('p', { class: 'split-pay' }, h('span', { class: 'label soft', text: 'vire' }), h('b', { text: eur(pay) })),
-        sumSpends ? h('p', { class: 'split-detail', text: `${eur(partBase[u] || 0)} habituels + ${eur(partSp[u] || 0)} de ponctuel` }) : null,
-        h('p', { class: 'split-left', text: `il lui reste ${eur(inc - pay)}` }));
-    }));
-  }
-  const summary = h('section', { class: 'block' },
-    h('div', { class: 'block-head' }, h('h2', { class: 'label', text: isNow ? 'Ce mois-ci' : 'Ce mois-là' }), h('span', { class: 'count', text: `${eur(total)} au total` })),
-    result,
-    h('p', { class: 'budget-note', text: `Charges fixes ${eur(sumFixed)} · courses ${eur(groceries)} · ponctuel ${eur(sumSpends)}. Chacun participe avec le même pourcentage de son salaire.` }));
-
-  // --- Revenus ---
-  const incomeBlock = block('Revenus nets par mois', null,
+  // --- 1. Revenus ---
+  const incomeStep = step('1', 'Vos revenus nets par mois', null,
     h('ul', { class: 'rows' }, uids.map((u) => h('li', { class: 'row simple money-row' },
       h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }),
       h('span', { class: 'row-title', text: u === S.uid ? `${nameOf(u)} (toi)` : nameOf(u) }),
-      moneyInput(incomes[u], `Revenu de ${nameOf(u)}`, (c) => saveBudget({ incomes: { ...incomes, [u]: c } })),
-      h('span', { class: 'eur', text: '€' })))));
+      moneyInput(incomes[u], `Revenu net de ${nameOf(u)}`, (c) => saveBudget({ incomes: { ...incomes, [u]: c } }))))));
 
-  // --- Charges fixes ---
+  // --- 2. Dépenses communes ---
   const saveFixed = (list) => saveBudget({ fixed: list.slice(0, 40) });
-  const fixedBlock = block('Charges fixes', h('span', { class: 'count', text: eur(sumFixed) }),
+  const sub = (title, amount) => h('div', { class: 'sub-head' }, h('h3', { text: title }), h('span', { class: 'count', text: eur(amount) }));
+  const spendStep = step('2', 'Vos dépenses communes', h('span', { class: 'count', text: eur(total) }),
+    sub('Charges fixes (chaque mois)', sumFixed),
     fixed.length ? h('ul', { class: 'rows' }, fixed.map((f, i) => h('li', { class: 'row simple money-row' },
       h('input', {
         type: 'text', class: 'label-in', value: f.label, maxlength: 40, 'aria-label': 'Nom de la charge',
@@ -1507,7 +1495,6 @@ function renderBudget() {
         onchange: (e) => { const v = e.target.value.trim(); if (v) saveFixed(fixed.map((x, j) => (j === i ? { ...x, label: v } : x))); },
       }),
       moneyInput(f.amount, `Montant de ${f.label}`, (c) => saveFixed(fixed.map((x, j) => (j === i ? { ...x, amount: c } : x)))),
-      h('span', { class: 'eur', text: '€' }),
       h('button', {
         type: 'button', class: 'icon-btn small danger', 'aria-label': `Retirer ${f.label}`,
         onclick: () => {
@@ -1515,17 +1502,14 @@ function renderBudget() {
           toast(`${f.label} retiré`, { label: 'Annuler', run: () => saveFixed(fixed) });
         },
       }, crossIcon())))) : null,
-    addForm('Ex. Loyer', (label, amount) => saveFixed([...fixed, { id: `f${Date.now().toString(36)}`, label, amount }])));
+    addForm('Ex. Loyer', (label, amount) => saveFixed([...fixed, { id: `f${Date.now().toString(36)}`, label, amount }])),
 
-  // --- Courses ---
-  const groceriesBlock = block('Courses du mois', null,
+    sub('Courses du mois', groceries),
     h('ul', { class: 'rows' }, h('li', { class: 'row simple money-row' },
       h('span', { class: 'row-title', text: 'Enveloppe courses' }),
-      moneyInput(groceries, 'Enveloppe courses du mois', (c) => saveBudget({ groceries: c })),
-      h('span', { class: 'eur', text: '€' }))));
+      moneyInput(groceries, 'Enveloppe courses du mois', (c) => saveBudget({ groceries: c })))),
 
-  // --- Dépenses ponctuelles du mois ---
-  const spendsBlock = block(`Ponctuel en ${fMonthOnly.format(S.budgetMonth)}`, h('span', { class: 'count', text: eur(sumSpends) }),
+    sub(`Dépenses ponctuelles en ${monthName}`, sumSpends),
     spends.length ? h('ul', { class: 'rows' }, spends.map((x) => h('li', { class: 'row simple money-row' },
       h('span', { class: 'row-title' }, x.label, h('span', { class: 'row-meta', text: ` · ${fDayMonth.format(parseYmd(x.date))}` })),
       h('span', { class: 'money', text: eur(cents(x.amount)) }),
@@ -1538,11 +1522,33 @@ function renderBudget() {
       }));
     }));
 
-  $('#budget').replaceChildren(pageTitle('Budget'), monthNav, summary, incomeBlock, fixedBlock, groceriesBlock, spendsBlock);
+  // --- 3. Le partage, en phrases ---
+  let result;
+  if (!ready) {
+    result = [h('p', { class: 'empty', text: 'Remplissez vos deux revenus à l\'étape 1 : le partage s\'affichera ici.' })];
+  } else if (!total) {
+    result = [h('p', { class: 'empty', text: 'Ajoutez vos dépenses communes à l\'étape 2 : le partage s\'affichera ici.' })];
+  } else {
+    result = [
+      h('p', { class: 'result-lead' }, `En ${monthName}, le compte commun a besoin de `, h('b', { text: eur(total) }), '.'),
+      h('div', { class: 'share-bar', 'aria-hidden': 'true' }, uids.map((u) => h('span', { vars: { '--c': colorOf(u), '--w': `${pctOf(u)}%` }, text: fmtPct(pctOf(u)) }))),
+      h('ul', { class: 'pay-list' }, uids.map((u) => h('li', {},
+        h('div', { class: 'pay-top' },
+          h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }),
+          h('span', { class: 'pay-name', text: nameOf(u) }),
+          h('span', { class: 'pay-verb', text: 'verse' }),
+          h('b', { class: 'pay-amt', text: eur(part[u]) })),
+        h('p', { class: 'pay-why', text: `${fmtPct(pctOf(u))} des revenus du foyer, donc ${fmtPct(pctOf(u))} des dépenses. Reste ensuite : ${eur(cents(incomes[u]) - part[u])}.` })))),
+      h('p', { class: 'budget-note', text: 'Pourquoi c\'est juste : chacun participe avec la même part de son salaire, et en garde la même part.' }),
+    ];
+  }
+  const resultStep = step('3', 'Qui verse combien', null, ...result);
+
+  $('#budget').replaceChildren(pageTitle('Budget'), monthNav, intro, incomeStep, spendStep, resultStep);
 }
 
 function addForm(placeholder, onAdd) {
-  return h('form', { class: 'quick-add money-add', onsubmit: (e) => {
+  return h('form', { class: 'money-add', onsubmit: (e) => {
     e.preventDefault();
     const [lab, amt] = e.target.querySelectorAll('input');
     const label = lab.value.trim().slice(0, 40);
@@ -1553,10 +1559,11 @@ function addForm(placeholder, onAdd) {
     lab.value = ''; amt.value = '';
     lab.focus();
   } },
-  h('input', { type: 'text', maxlength: 40, placeholder, 'aria-label': 'Nom', autocomplete: 'off', enterkeyhint: 'next' }),
-  h('input', { type: 'text', inputmode: 'decimal', class: 'money-in', placeholder: '0', 'aria-label': 'Montant en euros', autocomplete: 'off', enterkeyhint: 'done' }),
-  h('span', { class: 'eur', text: '€' }),
-  h('button', { type: 'submit', class: 'icon-btn', 'aria-label': 'Ajouter' }, plusIcon()));
+  h('input', { type: 'text', class: 'box-in', maxlength: 40, placeholder, 'aria-label': 'Nom', autocomplete: 'off', enterkeyhint: 'next' }),
+  h('span', { class: 'money-box' },
+    h('input', { type: 'text', inputmode: 'decimal', class: 'money-in', placeholder: '0', 'aria-label': 'Montant en euros', autocomplete: 'off', enterkeyhint: 'done' }),
+    h('span', { class: 'eur', text: '€' })),
+  h('button', { type: 'submit', class: 'add-btn', text: 'Ajouter' }));
 }
 
 function removeSpend(x) {
