@@ -297,3 +297,17 @@ test('rapidité : 3 000 opérations reconnues en moins d\'une seconde', () => {
   assert.equal(ids.length, 3000);
   assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
 });
+
+test('export CSV BoursoBank : libellé seul, sans le nom du compte ni la catégorie de la banque', () => {
+  const text = 'dateOp;dateVal;label;category;categoryParent;supplierFound;amount;comment;accountNum;accountLabel;accountbalance\n'
+    + '2026-12-02;2026-12-02;"CARTE 01/12/26 CARREFOUR CITY CB*1234";"Alimentation";"Vie quotidienne";"carrefour city";"-42,10";"";"00012345678";"Compte joint";"1250,00"\n'
+    + '2026-12-03;2026-12-03;"VIR SEPA ALEX";"Virements reçus";"Virements";"";"700,00";"";"00012345678";"Compte joint";"1950,00"\n';
+  const r = readStatement(text);
+  assert.ok(!r.error, r.error);
+  assert.deepEqual(r.ops.map((o) => [o.date, o.amount, o.label]), [
+    ['2026-12-02', -4210, 'CARTE 01/12/26 CARREFOUR CITY CB*1234'],
+    ['2026-12-03', 70000, 'VIR SEPA ALEX'],
+  ]);
+  assert.equal(classify(r.ops[0]).cat, 'courses');
+  assert.equal(classify(r.ops[1], { names: ['Alex', 'Sam'] }).nature, 'internal');
+});

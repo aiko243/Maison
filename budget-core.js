@@ -295,7 +295,7 @@ export function parseAmount(s) {
 // Repère la ligne d'en-tête et le rôle de chaque colonne
 export function detectColumns(rows) {
   const isDateH = (c) => /date/.test(c) && !/valeur|value/.test(c);
-  const isLabelH = (c) => /libell|label|description|intitul|detail|objet|beneficiaire|motif|nature de l/.test(c) && !/categ|devise|currency/.test(c);
+  const isLabelH = (c) => /libell|label|description|intitul|detail|objet|beneficiaire|motif|nature de l/.test(c) && !/categ|devise|currency|account|compte/.test(c);
   const isAmountH = (c) => /montant|amount|somme/.test(c) && !/devise|currency/.test(c);
   const isDebitH = (c) => /^debit|debit\b/.test(c);
   const isCreditH = (c) => /^credit|credit\b/.test(c);
