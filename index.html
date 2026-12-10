@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.4.0">
-  <script src="theme-init.js?v=3.4.0"></script>
-  <script type="module" src="app.js?v=3.4.0"></script>
+  <link rel="stylesheet" href="style.css?v=3.5.0">
+  <script src="theme-init.js?v=3.5.0"></script>
+  <script type="module" src="app.js?v=3.5.0"></script>
 </head>
 <body>
 
@@ -137,6 +137,7 @@
         <main id="home" class="home"></main>
         <main id="week" class="week" hidden></main>
         <main id="month" class="month" hidden></main>
+        <main id="menage" class="menage" hidden></main>
         <main id="shop" class="shop" hidden></main>
         <main id="budget" class="budget" hidden></main>
       </div>
@@ -146,6 +147,7 @@
     <nav class="tabs" aria-label="Onglets">
       <button type="button" id="tab-home" aria-current="page"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V20h-5.5v-5.5h-5V20H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Accueil</span></button>
       <button type="button" id="tab-cal"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Calendrier</span></button>
+      <button type="button" id="tab-menage"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M17.5 3.5l-4.5 8M7.5 12h8.5l1 8h-10.5zM10 16.5v3.5M13.5 16.5v3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Ménage</span></button>
       <button type="button" id="tab-shop"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9.5 7h10M9.5 12h10M9.5 17h10M4.5 7l1 1 2-2M4.5 12l1 1 2-2M4.5 17l1 1 2-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Listes</span></button>
       <button type="button" id="tab-budget"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4.5 7.5h13a2 2 0 0 1 2 2v9h-15a1 1 0 0 1-1-1v-11a2 2 0 0 1 2-2h10v3M15.5 13.5h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Budget</span></button>
     </nav>

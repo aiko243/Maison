@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.4.0';
+const APP_VERSION = '3.5.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -35,6 +35,8 @@ const CATS = [
   ['budget', 'Budget'], ['sport', 'Sport'], ['courses', 'Courses'],
 ];
 const CAT_KEYS = CATS.map(([k]) => k);
+// Toutes les catégories acceptées par les règles de sécurité (y compris celles à venir)
+const ALL_CAT_KEYS = [...CAT_KEYS, 'travail', 'perso', 'couple', 'famille', 'loisirs', 'autre'];
 const catLabel = (k) => (CATS.find(([c]) => c === k) || CATS[0])[1];
 // Les tâches d'avant la version 3 n'ont pas de catégorie : c'était du ménage
 function catOf(t) { return CAT_KEYS.includes(t.category) ? t.category : 'menage'; }
@@ -459,14 +461,14 @@ function render() {
 }
 
 // ---------- Vues : accueil, calendrier (semaine / mois), listes, budget ----------
-const TAB_OF = { home: 'home', week: 'cal', month: 'cal', shop: 'shop', budget: 'budget' };
+const TAB_OF = { home: 'home', week: 'cal', month: 'cal', menage: 'menage', shop: 'shop', budget: 'budget' };
 function renderView() {
   const v = S.view;
-  for (const name of ['home', 'week', 'month', 'shop', 'budget']) $(`#${name}`).hidden = v !== name;
+  for (const name of ['home', 'week', 'month', 'menage', 'shop', 'budget']) $(`#${name}`).hidden = v !== name;
   const cal = v === 'week' || v === 'month';
   $('#calbar').hidden = !cal;
   $('#fab').hidden = v === 'shop' || v === 'budget';
-  for (const t of ['home', 'cal', 'shop', 'budget']) {
+  for (const t of ['home', 'cal', 'menage', 'shop', 'budget']) {
     const b = $(`#tab-${t}`);
     if (TAB_OF[v] === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
@@ -477,6 +479,7 @@ function renderView() {
   if (v === 'home') renderHome();
   else if (v === 'shop') renderShopping();
   else if (v === 'budget') renderBudget();
+  else if (v === 'menage') renderMenage();
   else if (v === 'month') renderMonth();
   else renderWeek();
 }
@@ -670,7 +673,23 @@ const REPEATS = [
   ['biweekly', 'Toutes les 2 semaines'], ['monthly', 'Chaque mois'], ['quarterly', 'Tous les 3 mois'],
 ];
 const ORD = ['1er', '2e', '3e', '4e', 'dernier'];
-function freqOf(t) { return t.repeat && typeof t.repeat === 'object' && REPEATS.some(([k]) => k && k === t.repeat.freq) ? t.repeat.freq : ''; }
+const DAY_NAMES = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+// Répétitions reconnues dans les données (la liste du menu ci-dessus peut en montrer moins)
+const KNOWN_FREQS = ['daily', 'every2days', 'weekly', 'biweekly', 'custom', 'monthly', 'bimonthly', 'quarterly'];
+function freqOf(t) { return t.repeat && typeof t.repeat === 'object' && KNOWN_FREQS.includes(t.repeat.freq) ? t.repeat.freq : ''; }
+// « Jours au choix » : jours de la semaine (0 = dimanche … 6 = samedi), chaque semaine ou une semaine sur deux
+function customDays(r) { return Array.isArray(r?.days) ? [...new Set(r.days.filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))].sort() : []; }
+function everyOf(r) { return r?.every === 2 ? 2 : 1; }
+// Répétition propre (pour les sauvegardes et la restauration) ; null si invalide
+function cleanRepeat(r) {
+  if (!r || typeof r !== 'object' || !KNOWN_FREQS.includes(r.freq)) return null;
+  if (r.freq !== 'custom') return { freq: r.freq };
+  const days = customDays(r);
+  return days.length ? { freq: 'custom', days, every: everyOf(r) } : null;
+}
+// Numéro de semaine (lundi → dimanche) et de mois depuis une date de départ
+function weekIndex(start, d) { return Math.floor(Math.round((mondayOf(d) - mondayOf(start)) / 86400000) / 7); }
+function monthIndex(start, d) { return (d.getFullYear() - start.getFullYear()) * 12 + d.getMonth() - start.getMonth(); }
 function nthOf(d) {
   // 1 à 4, ou 5 = « dernier » du mois
   const n = Math.ceil(d.getDate() / 7);
@@ -682,11 +701,14 @@ function sameNth(d, s) {
   const ns = nthOf(s);
   return ns === 5 ? isLastOfMonth(d) : nthOf(d) === ns;
 }
-function matchesRepeat(freq, start, d) {
+function matchesRepeat(freq, start, d, rep) {
   const diffDays = Math.round((d - start) / 86400000);
   if (diffDays < 0) return false;
   switch (freq) {
     case 'daily': return true;
+    case 'every2days': return diffDays % 2 === 0;
+    case 'custom': return customDays(rep).includes(d.getDay()) && weekIndex(start, d) % everyOf(rep) === 0;
+    case 'bimonthly': return monthIndex(start, d) % 2 === 0 && sameNth(d, start);
     case 'weekly': return diffDays % 7 === 0;
     case 'biweekly': return diffDays % 14 === 0;
     case 'monthly': return sameNth(d, start);
@@ -697,13 +719,19 @@ function matchesRepeat(freq, start, d) {
     default: return false;
   }
 }
-function repeatLabel(freq, dateStr) {
+function repeatLabel(freq, dateStr, rep) {
   if (!freq) return '';
+  if (freq === 'custom') {
+    const names = customDays(rep).sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((x) => DAY_NAMES[x]);
+    return `${everyOf(rep) === 2 ? 'Une semaine sur deux' : 'Chaque semaine'} : ${names.join(', ')}`;
+  }
   const d = parseYmd(dateStr);
   const wd = fWeekday.format(d);
   const nth = ORD[nthOf(d) - 1];
   switch (freq) {
     case 'daily': return 'Tous les jours';
+    case 'every2days': return 'Tous les 2 jours';
+    case 'bimonthly': return `Le ${nth} ${wd} du mois, tous les 2 mois`;
     case 'weekly': return `Tous les ${wd}s`;
     case 'biweekly': return `Un ${wd} sur deux`;
     case 'monthly': return `Le ${nth} ${wd} de chaque mois`;
@@ -712,8 +740,8 @@ function repeatLabel(freq, dateStr) {
   }
 }
 
-// Jours où une tâche apparaît entre deux dates (incluses)
-function occurrences(t, from, to) {
+// Jours prévus d'une tâche entre deux dates (incluses), avant les reports
+function plannedDays(t, from, to) {
   const freq = freqOf(t);
   if (!freq) return t.date >= from && t.date <= to ? [t.date] : [];
   const start = parseYmd(t.date);
@@ -721,9 +749,70 @@ function occurrences(t, from, to) {
   let d = parseYmd(from > t.date ? from : t.date);
   const end = parseYmd(to);
   for (let i = 0; d <= end && i < 800; i++, d = addDays(d, 1)) {
-    if (matchesRepeat(freq, start, d)) out.push(ymd(d));
+    if (matchesRepeat(freq, start, d, t.repeat)) out.push(ymd(d));
   }
   return out;
+}
+// Jours où une tâche apparaît, reports compris : une occurrence reportée quitte son jour prévu
+// et apparaît au nouveau jour. Rien n'est jamais copié : pas de doublon possible au rechargement.
+function occurrences(t, from, to) {
+  const base = plannedDays(t, from, to);
+  const mv = movesOf(t);
+  const keys = Object.keys(mv);
+  if (!keys.length) return base;
+  const out = new Set(base.filter((d) => !(d in mv)));
+  for (const o of keys) if (mv[o] >= from && mv[o] <= to && plannedDays(t, o, o).length) out.add(mv[o]);
+  return [...out].sort();
+}
+
+// ---------- Fondations du module ménage ----------
+// Champs facultatifs d'une tâche (une tâche sans eux se comporte comme avant) :
+//  endTime  heure de fin 'HH:MM'          room      pièce (texte libre)
+//  priority 'low' | 'normal' | 'high'      effort    charge de travail : 1 léger, 2 moyen, 3 gros
+//  dueDays  jours de marge avant « en retard »
+//  rotate   true = alterne entre les deux personnes (par semaine, ou par mois pour les répétitions mensuelles)
+//  moves    { 'jour prévu': 'nouveau jour' } : report d'une seule occurrence
+const EFFORTS = [[1, 'Léger'], [2, 'Moyen'], [3, 'Gros']];
+const PRIORITIES = [['low', 'Basse'], ['normal', 'Normale'], ['high', 'Haute']];
+function effortOf(t) { return [1, 2, 3].includes(t.effort) ? t.effort : 1; }
+function priorityOf(t) { return ['low', 'high'].includes(t.priority) ? t.priority : 'normal'; }
+function dueDaysOf(t) { return Number.isInteger(t.dueDays) && t.dueDays >= 0 && t.dueDays <= 60 ? t.dueDays : 0; }
+function endTimeOf(t) { return typeof t.endTime === 'string' && /^\d{2}:\d{2}$/.test(t.endTime) ? t.endTime : ''; }
+function roomOf(t) { return typeof t.room === 'string' ? t.room.trim() : ''; }
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+function movesOf(t) {
+  const out = {};
+  if (t.moves && typeof t.moves === 'object') for (const [o, n] of Object.entries(t.moves)) if (DAY_RE.test(o) && DAY_RE.test(n) && o !== n) out[o] = n;
+  return out;
+}
+// Jour prévu d'une occurrence affichée (différent si elle a été reportée)
+function plannedOf(t, ds) {
+  const mv = movesOf(t);
+  if (ds in mv) return null; // ce jour-là a été reporté ailleurs
+  return Object.keys(mv).find((o) => mv[o] === ds) || ds;
+}
+// Qui s'en occupe ce jour-là (rotation comprise)
+function assigneeOn(t, ds) {
+  if (!t.rotate || t.assignee === 'both') return t.assignee;
+  const [a, b] = orderedUids();
+  if (!b || (t.assignee !== a && t.assignee !== b)) return t.assignee;
+  const start = parseYmd(t.date);
+  const d = parseYmd(plannedOf(t, ds) || ds);
+  const freq = freqOf(t);
+  let n;
+  if (freq === 'monthly') n = monthIndex(start, d);
+  else if (freq === 'bimonthly') n = Math.floor(monthIndex(start, d) / 2);
+  else if (freq === 'quarterly') n = Math.floor(monthIndex(start, d) / 3);
+  else if (freq === 'biweekly' || (freq === 'custom' && everyOf(t.repeat) === 2)) n = Math.floor(weekIndex(start, d) / 2);
+  else n = weekIndex(start, d);
+  return n % 2 === 0 ? t.assignee : (t.assignee === a ? b : a);
+}
+// État d'une occurrence : fait, en retard, reporté (à faire) ou à faire
+function statusOf(t, ds, today = ymd(new Date())) {
+  if (isDone(t, ds)) return 'done';
+  if (ymd(addDays(parseYmd(ds), dueDaysOf(t))) < today) return 'late';
+  if (plannedOf(t, ds) !== ds) return 'moved';
+  return 'todo';
 }
 
 function renderWeek() {
@@ -818,6 +907,20 @@ function taskList(list, ds, key, opts) {
   ];
 }
 
+// Petite ligne sous le titre : catégorie, répétition, jour, retard (séparés par des virgules)
+function rowMeta(t, opts = {}) {
+  const parts = [];
+  if (!opts.noCat) parts.push(h('span', { class: 'cat', vars: { '--cc': `var(--c-${catOf(t)})` }, text: catLabel(catOf(t)) }));
+  if (freqOf(t)) parts.push(repeatLabel(freqOf(t), t.date, t.repeat).toLowerCase());
+  if (opts.when) parts.push(opts.when);
+  if (opts.late) parts.push(h('span', { class: 'late', text: opts.late }));
+  const out = [];
+  parts.forEach((x, i) => { if (i) out.push(', '); out.push(x); });
+  if (typeof out[0] === 'string') out[0] = cap(out[0]);
+  else if (out[0]?.classList?.contains('late')) out[0].textContent = cap(out[0].textContent);
+  return parts.length ? h('span', { class: 'row-meta' }, ...out) : null;
+}
+
 // Une ligne à cocher (accueil). opts.late : « pas fait mardi » pour ce qui est en retard
 function taskRow(t, ds, opts = {}) {
   const done = isDone(t, ds);
@@ -833,9 +936,7 @@ function taskRow(t, ds, opts = {}) {
     }),
     h('button', { type: 'button', class: 'row-main', onclick: () => openOrExplain(t) },
       h('span', { class: 'row-title' }, title, isPrivate(t) && !other ? lockIcon() : null),
-      h('span', { class: 'row-meta' }, h('span', { class: 'cat', vars: { '--cc': `var(--c-${catOf(t)})` }, text: catLabel(catOf(t)) }),
-        freqOf(t) ? `, ${repeatLabel(freqOf(t), t.date).toLowerCase()}` : '',
-        opts.late ? h('span', { class: 'late', text: `, ${opts.late}` }) : null),
+      rowMeta(t, opts),
       comment ? h('span', { class: 'row-comment', text: comment }) : null),
     timeOf(t) ? h('span', { class: 'row-time', text: timeOf(t) }) : null,
     whoDots(t.assignee));
@@ -861,7 +962,8 @@ function updateRepeatHint() {
 function toggleDone(t, ds) {
   if (!canEdit(t)) return;
   const done = isDone(t, ds);
-  const value = done ? deleteField() : { by: S.uid, at: Date.now() };
+  // On garde qui l'a fait, quand, et à qui c'était attribué ce jour-là
+  const value = done ? deleteField() : { by: S.uid, at: Date.now(), for: assigneeOn(t, ds) };
   // Affichage immédiat, l'enregistrement suit (même hors ligne)
   t.completions = { ...(t.completions || {}) };
   if (done) delete t.completions[ds]; else t.completions[ds] = value;
@@ -1389,6 +1491,54 @@ function renderHome() {
       : h('p', { class: 'empty', text: 'Codes, idées, infos utiles à partager.' }));
 
   $('#home').replaceChildren(head, greet, myDay, otherBlock, recap, reminderBlock, notesBlock);
+}
+
+// ---------- Ménage : ce qui reste à faire, en un coup d'œil ----------
+function renderMenage() {
+  const now = new Date();
+  const today = ymd(now);
+  const isChore = (t) => catOf(t) === 'menage';
+
+  // En retard : les 14 derniers jours, la dernière occurrence oubliée de chaque tâche
+  const lateMap = new Map();
+  const past = tasksByDay(ymd(addDays(now, -14)), ymd(addDays(now, -1)));
+  for (const [ds, list] of [...past.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    for (const t of list) if (isChore(t) && canEdit(t) && statusOf(t, ds, today) === 'late') lateMap.set(t.id, [t, ds]);
+  }
+  const todayList = (tasksByDay(today, today).get(today) || []).filter(isChore);
+  for (const t of todayList) lateMap.delete(t.id);
+  const late = [...lateMap.values()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
+
+  // Le reste de la semaine
+  const sunday = addDays(mondayOf(now), 6);
+  const rest = [];
+  if (ymd(sunday) > today) {
+    for (const [ds, list] of [...tasksByDay(ymd(addDays(now, 1)), ymd(sunday)).entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      for (const t of list) if (isChore(t) && !isDone(t, ds)) rest.push([t, ds]);
+    }
+  }
+  const lateText = (ds) => `prévu ${fWeekday.format(parseYmd(ds))} ${parseYmd(ds).getDate()}`;
+
+  // Répartition de la semaine (ménage seulement)
+  const wStart = mondayOf(now);
+  const week = tasksByDay(ymd(wStart), ymd(addDays(wStart, 6)));
+  const stats = [...orderedUids(), 'both'].map((k) => {
+    let total = 0, done = 0;
+    for (const [ds, list] of week) for (const t of list) if (isChore(t) && assigneeOn(t, ds) === k) { total++; if (isDone(t, ds)) done++; }
+    return { k, total, done };
+  }).filter((x) => x.total);
+
+  const left = todayList.filter((t) => !isDone(t, today)).length;
+  $('#menage').replaceChildren(
+    pageTitle('Ménage'),
+    late.length ? block('En retard', h('span', { class: 'count', text: String(late.length) }),
+      h('ul', { class: 'rows' }, late.map(([t, ds]) => taskRow(t, ds, { late: lateText(ds), noCat: true })))) : null,
+    block('Aujourd\'hui', todayList.length ? h('span', { class: 'count', text: left ? `${left} à faire` : 'tout est fait' }) : null,
+      todayList.length ? taskList(todayList, today, 'menage', () => ({ noCat: true })) : h('p', { class: 'empty', text: 'Rien de prévu aujourd\'hui.' })),
+    rest.length ? block('D\'ici dimanche', null,
+      h('ul', { class: 'rows' }, rest.map(([t, ds]) => taskRow(t, ds, { when: `${fWeekday.format(parseYmd(ds))} ${parseYmd(ds).getDate()}`, noCat: true })))) : null,
+    stats.length ? block('Répartition de la semaine', null, recapList(stats)) : null,
+  );
 }
 
 // ---------- Budget : partage au prorata des revenus ----------
@@ -2036,14 +2186,15 @@ function cleanTask(t, validUids) {
     for (const [d, c] of Object.entries(t.completions)) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(d) && c && typeof c === 'object') {
         completions[d] = { by: validUids.includes(c.by) ? c.by : S.uid, at: typeof c.at === 'number' ? c.at : Date.now() };
+        if (c.for === 'both' || validUids.includes(c.for)) completions[d].for = c.for;
       }
     }
   }
   const priv = t.private === true && assignee !== 'both';
   const out = {
     title: priv ? PRIVATE_TITLE : t.title.trim().slice(0, 120), date: t.date, assignee, completions,
-    repeat: t.repeat && typeof t.repeat === 'object' && REPEATS.some(([k]) => k && k === t.repeat.freq) ? { freq: t.repeat.freq } : null,
-    category: CAT_KEYS.includes(t.category) ? t.category : 'menage',
+    repeat: cleanRepeat(t.repeat),
+    category: ALL_CAT_KEYS.includes(t.category) ? t.category : 'menage',
     time: typeof t.time === 'string' && /^\d{2}:\d{2}$/.test(t.time) ? t.time : '',
     private: priv,
     deleted: !!t.deleted,
@@ -2052,6 +2203,15 @@ function cleanTask(t, validUids) {
     v: DATA_VERSION,
   };
   if (!priv && typeof t.comment === 'string' && t.comment.trim()) out.comment = t.comment.trim().slice(0, 500);
+  // Champs du module ménage (facultatifs)
+  if (endTimeOf(t)) out.endTime = endTimeOf(t);
+  if (roomOf(t)) out.room = roomOf(t).slice(0, 30);
+  if (['low', 'normal', 'high'].includes(t.priority)) out.priority = t.priority;
+  if ([1, 2, 3].includes(t.effort)) out.effort = t.effort;
+  if (Number.isInteger(t.dueDays) && t.dueDays >= 0 && t.dueDays <= 60) out.dueDays = t.dueDays;
+  if (t.rotate === true && assignee !== 'both') out.rotate = true;
+  const mv = movesOf(t);
+  if (Object.keys(mv).length) out.moves = mv;
   if (out.deleted) out.deletedAt = typeof t.deletedAt === 'number' ? t.deletedAt : Date.now();
   return out;
 }
@@ -2403,6 +2563,7 @@ function bindUi() {
   // Onglets et calendrier
   $('#tab-home').addEventListener('click', () => setView('home'));
   $('#tab-cal').addEventListener('click', () => setView(S.calView || 'week'));
+  $('#tab-menage').addEventListener('click', () => setView('menage'));
   $('#tab-shop').addEventListener('click', () => setView('shop'));
   $('#tab-budget').addEventListener('click', () => setView('budget'));
   $('#prev-btn').addEventListener('click', () => goStep(-1));

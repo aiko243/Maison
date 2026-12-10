@@ -49,10 +49,21 @@ service cloud.firestore {
     }
     function validTask(d) {
       return d.keys().hasAll(['title', 'date', 'assignee', 'completions', 'deleted', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
-        && d.keys().hasOnly(['title', 'date', 'time', 'category', 'private', 'assignee', 'comment', 'completions', 'repeat', 'deleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
+        && d.keys().hasOnly(['title', 'date', 'time', 'endTime', 'category', 'private', 'assignee', 'comment', 'completions', 'repeat',
+                             'room', 'priority', 'effort', 'dueDays', 'rotate', 'moves',
+                             'deleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
         && (!('time' in d) || (d.time is string && (d.time == '' || d.time.matches('^[0-2][0-9]:[0-5][0-9]$'))))
-        && (!('category' in d) || d.category in ['menage', 'rdv', 'admin', 'budget', 'sport', 'courses'])
+        && (!('endTime' in d) || (d.endTime is string && (d.endTime == '' || d.endTime.matches('^[0-2][0-9]:[0-5][0-9]$'))))
+        && (!('category' in d) || d.category in ['menage', 'rdv', 'admin', 'budget', 'sport', 'courses',
+                                                 'travail', 'perso', 'couple', 'famille', 'loisirs', 'autre'])
+        // Module ménage : pièce, priorité, charge de travail, marge avant retard, rotation, reports
+        && (!('room' in d) || (d.room is string && d.room.size() <= 30))
+        && (!('priority' in d) || d.priority in ['low', 'normal', 'high'])
+        && (!('effort' in d) || d.effort in [1, 2, 3])
+        && (!('dueDays' in d) || (d.dueDays is int && d.dueDays >= 0 && d.dueDays <= 60))
+        && (!('rotate' in d) || d.rotate is bool)
+        && (!('moves' in d) || (d.moves is map && d.moves.size() <= 400))
         && (!('private' in d) || d.private is bool)
         // Privé : seulement pour soi, et la tâche partagée ne garde ni titre ni commentaire
         && (!d.get('private', false) || (d.assignee == request.auth.uid && d.title == 'Privé' && d.get('comment', '') == ''))
@@ -146,12 +157,12 @@ service cloud.firestore {
     // ---- Réglages partagés (actions et icônes, magasins) ----
     match /config/{docId} {
       allow read: if isMember();
-      allow create, update: if isMember() && docId in ['actions', 'stores'] && validActions(request.resource.data);
+      allow create, update: if isMember() && docId in ['actions', 'stores', 'library'] && validActions(request.resource.data);
       allow delete: if false;
     }
     function validActions(d) {
       return d.keys().hasOnly(['items', 'updatedAt', 'updatedBy'])
-        && d.items is list && d.items.size() <= 60
+        && d.items is list && d.items.size() <= 120
         && d.updatedBy == request.auth.uid
         && d.updatedAt == request.time;
     }
