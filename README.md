@@ -89,7 +89,7 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 | `firebase-config.js` | L'adresse de votre projet Firebase |
 | `firestore.rules` | Modèle des règles de sécurité (à coller dans la console, à refaire quand ce fichier change) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installation sur l'écran d'accueil et ouverture hors ligne |
-| `fonts/` | Les polices (Literata, Barlow Semi Condensed, licence OFL), hébergées ici pour ne rien charger ailleurs |
+| `fonts/` | La police Literata (licence OFL), hébergées ici pour ne rien charger ailleurs |
 
 À chaque modif du CSS ou du JS, augmenter le `?v=` dans `index.html` et la `VERSION` de `sw.js`, sinon les téléphones gardent l'ancienne version.
 

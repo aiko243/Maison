@@ -9,7 +9,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <title>Maison</title>
-  <meta name="theme-color" content="#D6CDC0">
+  <meta name="theme-color" content="#EEE9E2">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.3.1">
-  <script src="theme-init.js?v=3.3.1"></script>
-  <script type="module" src="app.js?v=3.3.1"></script>
+  <link rel="stylesheet" href="style.css?v=3.4.0">
+  <script src="theme-init.js?v=3.4.0"></script>
+  <script type="module" src="app.js?v=3.4.0"></script>
 </head>
 <body>
 
@@ -114,8 +114,10 @@
         <!-- En-tête du calendrier -->
         <div id="calbar" class="calbar" hidden>
           <div class="subtabs">
-            <button type="button" id="view-week" aria-pressed="true">Semaine</button>
-            <button type="button" id="view-month" aria-pressed="false">Mois</button>
+            <span class="seg">
+              <button type="button" id="view-week" aria-pressed="true">Semaine</button>
+              <button type="button" id="view-month" aria-pressed="false">Mois</button>
+            </span>
             <button type="button" class="link-btn" id="today-btn">Aujourd'hui</button>
           </div>
           <div class="navrow">
@@ -139,17 +141,17 @@
         <main id="budget" class="budget" hidden></main>
       </div>
 
-      <nav class="tabs" aria-label="Onglets">
-        <button type="button" id="tab-home" aria-current="page">Accueil</button>
-        <button type="button" id="tab-cal">Calendrier</button>
-        <button type="button" id="tab-shop">Listes</button>
-        <button type="button" id="tab-budget">Budget</button>
-      </nav>
     </div>
 
+    <nav class="tabs" aria-label="Onglets">
+      <button type="button" id="tab-home" aria-current="page"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V20h-5.5v-5.5h-5V20H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Accueil</span></button>
+      <button type="button" id="tab-cal"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Calendrier</span></button>
+      <button type="button" id="tab-shop"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9.5 7h10M9.5 12h10M9.5 17h10M4.5 7l1 1 2-2M4.5 12l1 1 2-2M4.5 17l1 1 2-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Listes</span></button>
+      <button type="button" id="tab-budget"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4.5 7.5h13a2 2 0 0 1 2 2v9h-15a1 1 0 0 1-1-1v-11a2 2 0 0 1 2-2h10v3M15.5 13.5h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Budget</span></button>
+    </nav>
+
     <button type="button" id="fab" class="fab" aria-label="Ajouter">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>
-      <span>Ajouter</span>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
   </section>
 

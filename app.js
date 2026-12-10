@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.3.1';
+const APP_VERSION = '3.4.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -142,7 +142,7 @@ function applyTheme(pref) {
   if (pref === 'auto') delete root.dataset.theme; else root.dataset.theme = pref;
   try { localStorage.setItem('theme', pref); } catch { /* rien */ }
   // En mode « auto », on force l'attribut selon le téléphone pour que les icônes suivent
-  $('meta[name="theme-color"]').setAttribute('content', isDark() ? '#14100D' : '#D6CDC0');
+  $('meta[name="theme-color"]').setAttribute('content', isDark() ? '#161210' : '#EEE9E2');
   const tb = $('#theme-btn');
   if (tb) {
     tb.dataset.dark = String(isDark());
@@ -588,7 +588,7 @@ function renderMonth() {
   const sel = parseYmd(S.selDay);
   const selList = byDay.get(S.selDay) || [];
   const detail = h('section', { class: `day mdetail${S.selDay < today ? ' is-past' : ''}` },
-    dayHead(`${fWeekday.format(sel)} ${sel.getDate()} ${fMonthOnly.format(sel)}`, S.selDay, false),
+    dayHead(`${cap(fWeekday.format(sel))} ${sel.getDate()} ${fMonthOnly.format(sel)}`, S.selDay, false),
     selList.length
       ? h('ul', { class: 'bullets' }, selList.map((t) => bulletRow(t, S.selDay)))
       : h('p', { class: 'empty-line', text: 'rien de prévu ce jour-là' }));
@@ -602,7 +602,7 @@ function renderMonth() {
   }).filter((x) => x.total);
   const summary = stats.length ? h('section', { class: 'block' },
     h('div', { class: 'block-head' }, h('h2', { class: 'label', text: `En ${fMonthOnly.format(first)}` })),
-    recapList(stats)) : null;
+    h('div', { class: 'block-body' }, recapList(stats))) : null;
 
   $('#month').replaceChildren(
     h('div', { class: 'mweek', 'aria-hidden': 'true' }, WEEKDAY_LETTERS.map((l) => h('span', { text: l }))),
@@ -621,7 +621,7 @@ function dayHead(text, ds, isToday) {
   },
   h('span', { class: 'label', text }),
   h('span', { class: 'dline', 'aria-hidden': 'true' }),
-  isToday ? h('span', { class: 'today-tag', text: 'aujourd\'hui' }) : null,
+  isToday ? h('span', { class: 'today-tag', text: 'Aujourd\'hui' }) : null,
   h('span', { class: 'dplus', 'aria-hidden': 'true', text: '+' }));
 }
 
@@ -741,13 +741,12 @@ function renderWeek() {
     const ds = ymd(date);
     const list = byDay.get(ds) || [];
     days.push(h('section', { class: `day${ds === today ? ' is-today' : ''}${ds < today ? ' is-past' : ''}` },
-      dayHead(`${fWeekShort.format(date).replace('.', '')}. ${date.getDate()}`, ds, ds === today),
+      dayHead(`${cap(fWeekday.format(date))} ${date.getDate()}`, ds, ds === today),
       list.length
         ? h('ul', { class: 'bullets' }, list.map((t) => bulletRow(t, ds)))
         : h('p', { class: 'empty-line', text: 'rien de prévu' })));
   }
-  $('#week').replaceChildren(...days,
-    h('p', { class: 'legend-marks', text: '•  à faire     ×  fait     ○  rendez-vous' }));
+  $('#week').replaceChildren(...days);
 }
 const fWeekShort = new Intl.DateTimeFormat('fr-FR', { weekday: 'short' });
 
@@ -795,7 +794,6 @@ function bulletRow(t, ds) {
       vars: whoVars(t.assignee), 'aria-checked': String(done), disabled: !canEdit(t),
       'aria-label': `${title} : ${done ? 'fait' : 'à faire'}`,
       onclick: () => toggleDone(t, ds),
-      text: done ? '×' : (catOf(t) === 'rdv' ? '○' : '•'),
     }),
     h('button', { type: 'button', class: 'bl-main', onclick: () => openOrExplain(t) },
       h('span', { class: 'bl-title' }, title, isPrivate(t) && !other ? lockIcon() : null),
@@ -814,7 +812,7 @@ function taskList(list, ds, key, opts) {
     done.length ? h('button', {
       type: 'button', class: 'done-toggle', 'aria-expanded': String(open),
       onclick: () => { if (open) S.showDone.delete(key); else S.showDone.add(key); renderView(); },
-      text: `× ${done.length} fait${done.length > 1 ? 's' : ''}${open ? ' · masquer' : ''}`,
+      text: open ? 'Masquer ce qui est fait' : `Afficher ce qui est fait (${done.length})`,
     }) : null,
     done.length && open ? h('ul', { class: 'rows' }, done.map((t) => taskRow(t, ds, opts?.(t)))) : null,
   ];
@@ -828,7 +826,7 @@ function taskRow(t, ds, opts = {}) {
   const comment = commentOf(t);
   return h('li', { class: `row${done ? ' is-done' : ''}${other ? ' is-private' : ''}` },
     h('button', {
-      type: 'button', class: 'check', role: 'checkbox',
+      type: 'button', class: `check${t.assignee === 'both' ? ' both' : ''}`, role: 'checkbox', vars: whoVars(t.assignee),
       'aria-checked': String(done), disabled: !canEdit(t),
       'aria-label': `${title} : ${done ? 'fait' : 'à faire'}`,
       onclick: () => toggleDone(t, ds),
@@ -836,8 +834,8 @@ function taskRow(t, ds, opts = {}) {
     h('button', { type: 'button', class: 'row-main', onclick: () => openOrExplain(t) },
       h('span', { class: 'row-title' }, title, isPrivate(t) && !other ? lockIcon() : null),
       h('span', { class: 'row-meta' }, h('span', { class: 'cat', vars: { '--cc': `var(--c-${catOf(t)})` }, text: catLabel(catOf(t)) }),
-        freqOf(t) ? ` · ${repeatLabel(freqOf(t), t.date).toLowerCase()}` : '',
-        opts.late ? h('span', { class: 'late', text: ` · ${opts.late}` }) : null),
+        freqOf(t) ? `, ${repeatLabel(freqOf(t), t.date).toLowerCase()}` : '',
+        opts.late ? h('span', { class: 'late', text: `, ${opts.late}` }) : null),
       comment ? h('span', { class: 'row-comment', text: comment }) : null),
     timeOf(t) ? h('span', { class: 'row-time', text: timeOf(t) }) : null,
     whoDots(t.assignee));
@@ -1281,7 +1279,7 @@ function celebrateIfAllDone(ds) {
 function block(title, side, ...body) {
   return h('section', { class: 'block' },
     h('div', { class: 'block-head' }, h('h2', { class: 'label', text: title }), side || null),
-    ...body);
+    h('div', { class: 'block-body' }, ...body));
 }
 
 function renderHome() {
@@ -1317,15 +1315,15 @@ function renderHome() {
   else if (!left) summary = 'tout est fait pour aujourd\'hui.';
   else summary = `encore ${left} chose${left > 1 ? 's' : ''} à faire.${next ? ` Prochain : ${titleOf(next)} à ${timeOf(next)}.` : ''}`;
 
+  const monday = mondayOf(now);
   const head = h('div', { class: 'home-head' },
-    h('div', { class: 'hh-row' },
-      h('h1', { class: 'hh-day', text: cap(fWeekday.format(now)) }),
-      h('span', { class: 'hh-num', text: pad(now.getDate()) })),
-    h('div', { class: 'hh-sub' },
-      h('span', { class: 'label', text: `${fMonthOnly.format(now)} ${now.getFullYear()}` }),
-      h('span', { class: 'hh-week', 'aria-hidden': 'true' },
-        WEEKDAY_LETTERS.map((l, i) => h('span', { class: i === (now.getDay() + 6) % 7 ? 'is-today' : null, text: l })))));
-  const greet = h('p', { class: 'greet', text: `${me?.name ? `Bonjour ${me.name}` : 'Bonjour'} — ${summary}` });
+    h('h1', { class: 'hh-day', text: cap(fLongDay.format(now)) }),
+    h('div', { class: 'hh-week', 'aria-hidden': 'true' },
+      WEEKDAY_LETTERS.map((l, i) => {
+        const d = addDays(monday, i);
+        return h('span', { class: ymd(d) === today ? 'is-today' : null }, h('small', { text: l }), h('b', { text: d.getDate() }));
+      })));
+  const greet = h('p', { class: 'greet', text: `${me?.name ? `Bonjour ${me.name}` : 'Bonjour'}, ${summary}` });
 
   const myDay = block('Aujourd\'hui',
     todayList.length ? h('span', { class: 'count', text: `${doneToday} / ${todayList.length}` }) : null,
@@ -1465,7 +1463,7 @@ function renderBudget() {
   }
   const step = (n, title, side, ...body) => h('section', { class: 'block step' },
     h('div', { class: 'block-head' }, h('h2', { class: 'label' }, h('span', { class: 'step-n', text: n }), title), side || null),
-    ...body);
+    h('div', { class: 'block-body' }, ...body));
 
   // --- Mois affiché ---
   const monthNav = h('div', { class: 'navrow budget-nav' },
@@ -1742,7 +1740,7 @@ function renderShopping() {
     // Sur l'onglet d'un magasin, pas besoin de répéter son nom
     sections.push(tab === ALL_STORES
       ? block(g.name, h('span', { class: 'count', text: n ? `${n} à prendre` : 'tout est pris' }), rows)
-      : h('section', { class: 'block' }, rows));
+      : h('section', { class: 'block' }, h('div', { class: 'block-body' }, rows)));
   }
 
   const shown = items.filter((it) => tab === ALL_STORES || storeOf(it) === tab);
