@@ -50,7 +50,7 @@ service cloud.firestore {
     function validTask(d) {
       return d.keys().hasAll(['title', 'date', 'assignee', 'completions', 'deleted', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
         && d.keys().hasOnly(['title', 'date', 'time', 'endTime', 'category', 'private', 'assignee', 'comment', 'completions', 'repeat',
-                             'room', 'priority', 'effort', 'dueDays', 'rotate', 'moves', 'who',
+                             'room', 'priority', 'effort', 'dueDays', 'rotate', 'moves', 'who', 'until',
                              'deleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
         && (!('time' in d) || (d.time is string && (d.time == '' || d.time.matches('^[0-2][0-9]:[0-5][0-9]$'))))
@@ -65,6 +65,8 @@ service cloud.firestore {
         && (!('rotate' in d) || d.rotate is bool)
         && (!('moves' in d) || (d.moves is map && d.moves.size() <= 400))
         && (!('who' in d) || (d.who is map && d.who.size() <= 400))
+        // Fin d'une tâche répétée (l'historique d'avant reste visible)
+        && (!('until' in d) || isDay(d.until))
         && (!('private' in d) || d.private is bool)
         // Privé : seulement pour soi, et la tâche partagée ne garde ni titre ni commentaire
         && (!d.get('private', false) || (d.assignee == request.auth.uid && d.title == 'Privé' && d.get('comment', '') == ''))

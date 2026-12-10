@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.5.0">
-  <script src="theme-init.js?v=3.5.0"></script>
-  <script type="module" src="app.js?v=3.5.0"></script>
+  <link rel="stylesheet" href="style.css?v=3.6.0">
+  <script src="theme-init.js?v=3.6.0"></script>
+  <script type="module" src="app.js?v=3.6.0"></script>
 </head>
 <body>
 
@@ -206,6 +206,53 @@
         <button type="button" class="btn-text danger" id="task-delete" hidden>Supprimer</button>
         <span class="spacer"></span>
         <button type="button" class="btn-text" id="task-cancel">Annuler</button>
+        <button type="submit" class="btn-primary">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Tâche du planning ménage -->
+  <dialog id="chore-sheet" class="sheet">
+    <form id="chore-form" novalidate>
+      <span class="grip" aria-hidden="true"></span>
+      <h2 id="chore-sheet-title">Nouvelle tâche</h2>
+
+      <label for="chore-name" class="label">Tâche</label>
+      <div class="title-row"><input id="chore-name" class="input-big" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" required></div>
+
+      <span class="label">Pièce</span>
+      <div class="opts" id="chore-room" role="radiogroup" aria-label="Pièce"></div>
+
+      <span class="label">Qui</span>
+      <div class="opts" id="chore-who" role="radiogroup" aria-label="Qui la fait"></div>
+      <label class="switch-row" id="chore-rotate-row">
+        <span>Alterner entre nous deux</span>
+        <input type="checkbox" id="chore-rotate" role="switch">
+      </label>
+
+      <label class="field">
+        <span class="label">Fréquence</span>
+        <select id="chore-freq"></select>
+      </label>
+      <div class="opts days" id="chore-days" role="group" aria-label="Jours de la semaine"></div>
+      <label class="switch-row" id="chore-every2-row">
+        <span>Une semaine sur deux</span>
+        <input type="checkbox" id="chore-every2" role="switch">
+      </label>
+      <label class="field" id="chore-date-field">
+        <span class="label" id="chore-date-label">À partir du</span>
+        <input id="chore-date" type="date">
+      </label>
+      <p id="chore-hint" class="hint"></p>
+
+      <span class="label">Points de charge <span class="soft">(1 = rapide, 5 = gros travail)</span></span>
+      <div class="opts" id="chore-points" role="radiogroup" aria-label="Points de charge"></div>
+
+      <p id="chore-error" class="form-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-text danger" id="chore-delete" hidden>Retirer</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-text" id="chore-cancel">Annuler</button>
         <button type="submit" class="btn-primary">Enregistrer</button>
       </div>
     </form>

@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.6.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -630,8 +630,7 @@ function dayHead(text, ds, isToday) {
 
 function recapList(stats) {
   return h('ul', { class: 'recap' }, stats.map(({ k, total, done }) => h('li', {},
-    k === 'both' ? h('span', { class: 'dots' }, ...orderedUids().map((u) => h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } })))
-      : h('i', { class: 'dot-p', vars: { '--c': colorOf(k) } }),
+    whoDots(k),
     h('span', { class: 'r-name', text: k === S.uid ? `${nameOf(k)} (toi)` : whoLabel(k) }),
     h('span', { class: 'r-bar' }, h('b', { vars: { '--p': `${total ? Math.round((done / total) * 100) : 0}%` } })),
     h('span', { class: 'r-count', text: `${done}/${total}` }))));
@@ -660,7 +659,7 @@ function renderLegend() {
     ...[['all', 'Tous'], ...keys.map((k) => [k, nameOf(k)])].map(([k, label]) => h('button', {
       type: 'button', 'aria-pressed': String(S.filter === k),
       onclick: () => { S.filter = k; renderLegend(); renderView(); },
-    }, k === 'all' ? h('i', { class: 'dot-p both' }) : h('i', { class: 'dot-p', vars: { '--c': colorOf(k) } }), label)));
+    }, k === 'all' ? h('i', { class: 'dot-p all' }) : h('i', { class: 'dot-p', vars: { '--c': colorOf(k) } }), label)));
 }
 
 // Jours où une tâche apparaît dans [from, to] (prêt pour les tâches récurrentes)
@@ -747,7 +746,7 @@ function plannedDays(t, from, to) {
   const start = parseYmd(t.date);
   const out = [];
   let d = parseYmd(from > t.date ? from : t.date);
-  const end = parseYmd(to);
+  const end = parseYmd(untilOf(t) && untilOf(t) < to ? untilOf(t) : to);
   for (let i = 0; d <= end && i < 800; i++, d = addDays(d, 1)) {
     if (matchesRepeat(freq, start, d, t.repeat)) out.push(ymd(d));
   }
@@ -784,6 +783,8 @@ function priorityOf(t) { return ['low', 'high'].includes(t.priority) ? t.priorit
 function dueDaysOf(t) { return Number.isInteger(t.dueDays) && t.dueDays >= 0 && t.dueDays <= 60 ? t.dueDays : 0; }
 function endTimeOf(t) { return typeof t.endTime === 'string' && /^\d{2}:\d{2}$/.test(t.endTime) ? t.endTime : ''; }
 function roomOf(t) { return typeof t.room === 'string' ? t.room.trim() : ''; }
+//  until    dernier jour d'une tâche répétée (quand on change sa fréquence ou qu'on la retire)
+function untilOf(t) { return typeof t.until === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.until) ? t.until : ''; }
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 function movesOf(t) {
   const out = {};
@@ -871,8 +872,8 @@ function lockIcon() {
   return svg;
 }
 function whoDots(assignee) {
-  const list = assignee === 'both' ? orderedUids() : [assignee];
-  return h('span', { class: 'dots', 'aria-hidden': 'true' }, list.map((u) => h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } })));
+  if (assignee === 'both') return h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i', { class: 'dot-p both' }));
+  return h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i', { class: 'dot-p', vars: { '--c': colorOf(assignee) } }));
 }
 function openOrExplain(t) {
   if (canEdit(t)) openTask(t);
@@ -918,7 +919,7 @@ function taskList(list, ds, key, opts) {
 function rowMeta(t, opts = {}) {
   const parts = [];
   if (!opts.noCat) parts.push(h('span', { class: 'cat', vars: { '--cc': `var(--c-${catOf(t)})` }, text: catLabel(catOf(t)) }));
-  if (freqOf(t)) parts.push(repeatLabel(freqOf(t), t.date, t.repeat).toLowerCase());
+  if (freqOf(t) && !opts.noFreq) parts.push(repeatLabel(freqOf(t), t.date, t.repeat).toLowerCase());
   if (opts.when) parts.push(opts.when);
   if (opts.late) parts.push(h('span', { class: 'late', text: opts.late }));
   const out = [];
@@ -930,13 +931,14 @@ function rowMeta(t, opts = {}) {
 
 // Une ligne à cocher (accueil). opts.late : « pas fait mardi » pour ce qui est en retard
 function taskRow(t, ds, opts = {}) {
+  const who = opts.who || t.assignee;
   const done = isDone(t, ds);
   const other = isPrivate(t) && t.assignee !== S.uid;
   const title = titleOf(t);
   const comment = commentOf(t);
   return h('li', { class: `row${done ? ' is-done' : ''}${other ? ' is-private' : ''}` },
     h('button', {
-      type: 'button', class: `check${t.assignee === 'both' ? ' both' : ''}`, role: 'checkbox', vars: whoVars(t.assignee),
+      type: 'button', class: `check${who === 'both' ? ' both' : ''}`, role: 'checkbox', vars: whoVars(who),
       'aria-checked': String(done), disabled: !canEdit(t),
       'aria-label': `${title} : ${done ? 'fait' : 'à faire'}`,
       onclick: () => toggleDone(t, ds),
@@ -946,7 +948,7 @@ function taskRow(t, ds, opts = {}) {
       rowMeta(t, opts),
       comment ? h('span', { class: 'row-comment', text: comment }) : null),
     timeOf(t) ? h('span', { class: 'row-time', text: timeOf(t) }) : null,
-    whoDots(t.assignee));
+    opts.noDots ? null : whoDots(who));
 }
 
 function renderRepeat(selected) {
@@ -1500,52 +1502,295 @@ function renderHome() {
   $('#home').replaceChildren(head, greet, myDay, otherBlock, recap, reminderBlock, notesBlock);
 }
 
-// ---------- Ménage : ce qui reste à faire, en un coup d'œil ----------
+// =====================================================================
+//  Ménage : « À faire » (le récap de chacun, à cocher) et « Planning » (le tableau à remplir)
+//  Le planning n'est qu'une autre vue des tâches de la catégorie Ménage : mêmes données
+//  que le calendrier, rien n'est copié.
+// =====================================================================
+const ROOMS = ['Cuisine', 'Salle de bain', 'Salon', 'Chambre', 'Entretien général', 'Linge', 'Courses'];
+const isChore = (t) => catOf(t) === 'menage';
+const fDayNum = (ds) => { const d = parseYmd(ds); return `${fWeekday.format(d)} ${d.getDate()}`; };
+
+function choreWeek() {
+  if (!S.choreWeek) S.choreWeek = mondayOf(new Date());
+  return S.choreWeek;
+}
+// Les occurrences de ménage d'une semaine : [{ t, ds, who }]
+function choreItems(from, to) {
+  const out = [];
+  for (const [ds, list] of tasksByDay(from, to)) for (const t of list) if (isChore(t)) out.push({ t, ds, who: assigneeOn(t, ds) });
+  return out.sort((a, b) => (a.ds < b.ds ? -1 : a.ds > b.ds ? 1 : byTime(a.t, b.t)));
+}
+
 function renderMenage() {
-  const now = new Date();
-  const today = ymd(now);
-  const isChore = (t) => catOf(t) === 'menage';
+  const sub = S.choreView || 'todo';
+  const monday = choreWeek();
+  const isNow = ymd(monday) === ymd(mondayOf(new Date()));
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Affichage' },
+    [['todo', 'À faire'], ['plan', 'Planning']].map(([v, label]) => h('button', {
+      type: 'button', 'aria-pressed': String(sub === v), onclick: () => { S.choreView = v; renderMenage(); }, text: label,
+    })));
+  const nav = h('div', { class: 'weeknav' },
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Semaine précédente', onclick: () => { S.choreWeek = addDays(monday, -7); renderMenage(); } }, chevron('M15 5l-7 7 7 7')),
+    h('h1', { class: 'period', 'aria-live': 'polite', text: fmtRange(monday) }),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Semaine suivante', onclick: () => { S.choreWeek = addDays(monday, 7); renderMenage(); } }, chevron('M9 5l7 7-7 7')));
+  const back = isNow ? null : h('button', { type: 'button', class: 'link-btn weeknav-today', onclick: () => { S.choreWeek = mondayOf(new Date()); renderMenage(); }, text: 'Revenir à cette semaine' });
+  $('#menage').replaceChildren(...[pageTitle('Ménage'), seg, nav, back, ...(sub === 'plan' ? planView(monday) : todoView(monday, isNow))].filter(Boolean));
+}
 
-  // En retard : les 14 derniers jours, la dernière occurrence oubliée de chaque tâche
-  const lateMap = new Map();
-  const past = tasksByDay(ymd(addDays(now, -14)), ymd(addDays(now, -1)));
-  for (const [ds, list] of [...past.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    for (const t of list) if (isChore(t) && canEdit(t) && statusOf(t, ds, today) === 'late') lateMap.set(t.id, [t, ds]);
-  }
-  const todayList = (tasksByDay(today, today).get(today) || []).filter(isChore);
-  for (const t of todayList) lateMap.delete(t.id);
-  const late = [...lateMap.values()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
+// Résumé de la semaine : combien sont faites, et la part de chacun en points
+function weekSummary(items) {
+  const done = items.filter((x) => isDone(x.t, x.ds)).length;
+  const keys = [...orderedUids(), 'both'];
+  const pts = Object.fromEntries(keys.map((k) => [k, 0]));
+  for (const x of items) if (x.who in pts) pts[x.who] += effortOf(x.t);
+  const shown = keys.filter((k) => pts[k]);
+  const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+  return h('div', { class: 'sum' },
+    h('div', { class: 'sum-top' }, h('span', {}, h('b', { text: done }), ` sur ${items.length} faite${items.length > 1 ? 's' : ''}`), h('span', { text: `${pct} %` })),
+    shown.length ? h('div', { class: 'sum-bar', 'aria-hidden': 'true' }, shown.map((k) => h('span', { vars: { '--f': String(pts[k]), ...(k === 'both' ? {} : { '--c': colorOf(k) }) } }))) : null,
+    shown.length ? h('div', { class: 'sum-legend' }, shown.map((k) => h('span', {}, whoDots(k), `${whoLabel(k)} : ${pts[k]} pt${pts[k] > 1 ? 's' : ''}`))) : null);
+}
 
-  // Le reste de la semaine
-  const sunday = addDays(mondayOf(now), 6);
-  const rest = [];
-  if (ymd(sunday) > today) {
-    for (const [ds, list] of [...tasksByDay(ymd(addDays(now, 1)), ymd(sunday)).entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      for (const t of list) if (isChore(t) && !isDone(t, ds)) rest.push([t, ds]);
+// --- « À faire » : une section par personne, et ensemble ---
+function todoView(monday, isNow) {
+  const today = ymd(new Date());
+  const items = choreItems(ymd(monday), ymd(addDays(monday, 6)));
+  const out = [weekSummary(items)];
+
+  // En retard d'avant cette semaine (seulement sur la semaine en cours)
+  if (isNow) {
+    const lateMap = new Map();
+    for (const x of choreItems(ymd(addDays(monday, -14)), ymd(addDays(monday, -1)))) {
+      if (canEdit(x.t) && statusOf(x.t, x.ds, today) === 'late') lateMap.set(x.t.id, x);
+    }
+    const late = [...lateMap.values()];
+    if (late.length) {
+      out.push(block('En retard', h('span', { class: 'count', text: String(late.length) }),
+        h('ul', { class: 'rows' }, late.map((x) => taskRow(x.t, x.ds, { who: x.who, noCat: true, noFreq: true, late: `prévu ${fDayNum(x.ds)}` })))));
     }
   }
-  const lateText = (ds) => `prévu ${fWeekday.format(parseYmd(ds))} ${parseYmd(ds).getDate()}`;
 
-  // Répartition de la semaine (ménage seulement)
-  const wStart = mondayOf(now);
-  const week = tasksByDay(ymd(wStart), ymd(addDays(wStart, 6)));
-  const stats = [...orderedUids(), 'both'].map((k) => {
-    let total = 0, done = 0;
-    for (const [ds, list] of week) for (const t of list) if (isChore(t) && assigneeOn(t, ds) === k) { total++; if (isDone(t, ds)) done++; }
-    return { k, total, done };
-  }).filter((x) => x.total);
+  const sections = [...orderedUids(), 'both'];
+  for (const k of sections) {
+    const mine = items.filter((x) => x.who === k);
+    if (!mine.length && k === 'both') continue;
+    const todo = mine.filter((x) => !isDone(x.t, x.ds));
+    const done = mine.filter((x) => isDone(x.t, x.ds));
+    const key = `menage-${k}-${ymd(monday)}`;
+    const open = S.showDone.has(key);
+    const row = (x) => {
+      const st = statusOf(x.t, x.ds, today);
+      const c = x.t.completions?.[x.ds];
+      let when = x.ds === today ? 'aujourd\'hui' : fDayNum(x.ds);
+      if (st === 'done' && c?.by && c.by !== k && k !== 'both') when += `, fait par ${nameOf(c.by)}`;
+      return taskRow(x.t, x.ds, { who: x.who, noCat: true, noDots: true, noFreq: true, when: roomOf(x.t) ? `${when}, ${roomOf(x.t).toLowerCase()}` : when, late: st === 'late' ? 'en retard' : '' });
+    };
+    const title = k === 'both' ? 'Ensemble' : (k === S.uid ? `${nameOf(k)} (toi)` : nameOf(k));
+    out.push(h('section', { class: 'block' },
+      h('div', { class: 'block-head' }, h('h2', { class: 'label' }, whoDots(k), ` ${title}`),
+        h('span', { class: 'count', text: mine.length ? (todo.length ? `${todo.length} à faire sur ${mine.length}` : 'tout est fait') : '' })),
+      h('div', { class: 'block-body' },
+        todo.length ? h('ul', { class: 'rows' }, todo.map(row)) : h('p', { class: 'empty', text: mine.length ? 'Tout est fait cette semaine.' : 'Rien de prévu cette semaine.' }),
+        done.length ? h('button', {
+          type: 'button', class: 'done-toggle', 'aria-expanded': String(open),
+          onclick: () => { if (open) S.showDone.delete(key); else S.showDone.add(key); renderMenage(); },
+          text: open ? 'Masquer ce qui est fait' : `Afficher ce qui est fait (${done.length})`,
+        }) : null,
+        done.length && open ? h('ul', { class: 'rows' }, done.map(row)) : null)));
+  }
+  if (!items.length) out.push(h('p', { class: 'empty', text: 'Aucune tâche de ménage cette semaine. Remplis le planning pour commencer.' }));
+  return out;
+}
 
-  const left = todayList.filter((t) => !isDone(t, today)).length;
-  $('#menage').replaceChildren(
-    pageTitle('Ménage'),
-    late.length ? block('En retard', h('span', { class: 'count', text: String(late.length) }),
-      h('ul', { class: 'rows' }, late.map(([t, ds]) => taskRow(t, ds, { late: lateText(ds), noCat: true })))) : null,
-    block('Aujourd\'hui', todayList.length ? h('span', { class: 'count', text: left ? `${left} à faire` : 'tout est fait' }) : null,
-      todayList.length ? taskList(todayList, today, 'menage', () => ({ noCat: true })) : h('p', { class: 'empty', text: 'Rien de prévu aujourd\'hui.' })),
-    rest.length ? block('D\'ici dimanche', null,
-      h('ul', { class: 'rows' }, rest.map(([t, ds]) => taskRow(t, ds, { when: `${fWeekday.format(parseYmd(ds))} ${parseYmd(ds).getDate()}`, noCat: true })))) : null,
-    stats.length ? block('Répartition de la semaine', null, recapList(stats)) : null,
-  );
+// --- « Planning » : le tableau, regroupé par pièce ---
+function planView(monday) {
+  const today = ymd(new Date());
+  const from = ymd(monday), to = ymd(addDays(monday, 6));
+  const days = Array.from({ length: 7 }, (_, i) => ymd(addDays(monday, i)));
+  // Tâches du planning : répétées et encore actives cette semaine, ou prévues cette semaine
+  const tasks = [...S.tasks.values()].filter((t) => isChore(t) && canEdit(t)
+    && t.date <= to && (!untilOf(t) || untilOf(t) >= from) && (freqOf(t) || occurrences(t, from, to).length));
+  const groups = new Map([...ROOMS, ''].map((r) => [r, []]));
+  for (const t of tasks) {
+    const r = ROOMS.includes(roomOf(t)) ? roomOf(t) : (roomOf(t) || '');
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(t);
+  }
+  const head = h('div', { class: 'plan-head', 'aria-hidden': 'true' }, h('span'),
+    days.map((ds, i) => h('span', { class: ds === today ? 'is-today' : null, text: `${WEEKDAY_LETTERS[i]}` })));
+  const rowOf = (t) => {
+    const occ = new Set(occurrences(t, from, to));
+    let label = freqOf(t) ? repeatLabel(freqOf(t), t.date, t.repeat) : `Le ${fDayNum(t.date)}`;
+    if (untilOf(t) && freqOf(t)) label += `, jusqu'au ${fDayNum(untilOf(t))}`;
+    return h('button', { type: 'button', class: 'plan-row', onclick: () => openChore(t), 'aria-label': `${titleOf(t)}, ${label}. Toucher pour modifier.` },
+      h('span', { class: 'plan-name' }, h('b', { text: titleOf(t) }), h('small', { text: `${label}${effortOf(t) > 1 ? `, ${effortOf(t)} pts` : ''}` })),
+      days.map((ds) => {
+        if (!occ.has(ds)) return h('span', { class: `cell${ds === today ? ' today' : ''}` });
+        const who = assigneeOn(t, ds);
+        const st = statusOf(t, ds, today);
+        return h('span', { class: `cell on${st === 'done' ? ' done' : ''}${st === 'late' ? ' late' : ''}`, vars: who === 'both' ? {} : { '--c': colorOf(who) } });
+      }));
+  };
+  const out = [h('div', { class: 'plan' }, head,
+    ...[...groups.entries()].filter(([, list]) => list.length).map(([r, list]) => h('section', { class: 'plan-group' },
+      h('h2', { class: 'plan-room', text: r || 'Sans pièce' }),
+      list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(rowOf),
+      h('button', { type: 'button', class: 'plan-add', onclick: () => openChore(null, r), text: `+ Ajouter ${r ? `en ${r.toLowerCase()}` : 'une tâche'}` }))))];
+  if (!tasks.length) out.push(h('p', { class: 'empty', text: 'Le planning est vide. Ajoute votre première tâche avec le bouton +.' }));
+  out.push(h('div', { class: 'plan-legend' },
+    ...orderedUids().map((u) => h('span', {}, h('i', { class: 'cell on', vars: { '--c': colorOf(u) } }), nameOf(u))),
+    h('span', {}, h('i', { class: 'cell on' }), 'Ensemble'),
+    h('span', {}, h('i', { class: 'cell on done', vars: { '--c': colorOf(S.uid) } }), 'Fait')));
+  return out;
+}
+
+// --- Fiche d'une tâche du planning ---
+const CHORE_FREQS = [
+  ['days', 'Certains jours de la semaine'], ['daily', 'Tous les jours'], ['every2days', 'Tous les 2 jours'],
+  ['monthly', 'Une fois par mois'], ['bimonthly', 'Tous les 2 mois'], ['quarterly', 'Tous les 3 mois'], ['once', 'Une seule fois'],
+];
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // lundi → dimanche
+function formOfTask(t) {
+  const f = freqOf(t);
+  const wd = parseYmd(t.date).getDay();
+  if (f === 'weekly') return { freq: 'days', days: [wd], every: 1 };
+  if (f === 'biweekly') return { freq: 'days', days: [wd], every: 2 };
+  if (f === 'custom') return { freq: 'days', days: customDays(t.repeat), every: everyOf(t.repeat) };
+  return { freq: f || 'once', days: [wd], every: 1 };
+}
+const schedKey = (f, date) => JSON.stringify(f.freq === 'days' || f.freq === 'daily'
+  ? { f: f.freq, d: [...f.days].sort(), e: f.every } : { f: f.freq, date });
+
+function openChore(t, room) {
+  S.editingChore = t;
+  const monday = choreWeek();
+  const today = ymd(new Date());
+  const startDefault = ymd(monday) > today ? ymd(monday) : today;
+  const form = t ? formOfTask(t) : { freq: 'days', days: [parseYmd(startDefault).getDay()], every: 1 };
+  S.choreForm = { ...form, initial: t ? schedKey(form, t.date) : null };
+  $('#chore-sheet-title').textContent = t ? 'Modifier la tâche' : 'Nouvelle tâche';
+  $('#chore-name').value = t ? titleOf(t) : '';
+  renderOpts('#chore-room', [...ROOMS.map((r) => ({ v: r, label: r })), { v: '', label: 'Autre' }],
+    t ? (ROOMS.includes(roomOf(t)) ? roomOf(t) : '') : (room ?? ''));
+  renderOpts('#chore-who', [
+    ...orderedUids().map((u) => ({ v: u, label: nameOf(u), dots: h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }) })),
+    { v: 'both', label: 'Ensemble', dots: h('i', { class: 'dot-p both' }) },
+  ], t ? t.assignee : S.uid, updateChoreForm);
+  $('#chore-rotate').checked = !!t?.rotate;
+  $('#chore-freq').replaceChildren(...CHORE_FREQS.map(([v, label]) => h('option', { value: v, text: label })));
+  $('#chore-freq').value = form.freq;
+  $('#chore-every2').checked = form.every === 2;
+  $('#chore-date').value = t && t.date > today ? t.date : (t && !['days', 'daily'].includes(form.freq) ? t.date : startDefault);
+  renderOpts('#chore-points', [1, 2, 3, 4, 5].map((n) => ({ v: String(n), label: String(n) })), String(t ? effortOf(t) : 1));
+  $('#chore-delete').hidden = !t;
+  $('#chore-error').hidden = true;
+  updateChoreForm();
+  $('#chore-sheet').showModal();
+}
+function renderChoreDays() {
+  const f = S.choreForm;
+  $('#chore-days').replaceChildren(...DAY_ORDER.map((d) => h('button', {
+    type: 'button', 'aria-pressed': String(f.days.includes(d)), 'aria-label': DAY_NAMES[d],
+    onclick: () => { f.days = f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d]; updateChoreForm(); },
+    text: WEEKDAY_LETTERS[(d + 6) % 7],
+  })));
+}
+function updateChoreForm() {
+  const f = S.choreForm;
+  f.every = $('#chore-every2').checked ? 2 : 1;
+  const weekly = f.freq === 'days';
+  $('#chore-days').hidden = !weekly;
+  $('#chore-every2-row').hidden = !weekly;
+  const needsDate = !['days', 'daily'].includes(f.freq);
+  $('#chore-date-field').hidden = !needsDate;
+  $('#chore-date-label').textContent = f.freq === 'once' ? 'Le' : 'À partir du';
+  const who = $('#chore-who').dataset.value;
+  $('#chore-rotate-row').hidden = who === 'both' || orderedUids().length < 2;
+  if (weekly) renderChoreDays();
+  // Phrase d'explication
+  const date = $('#chore-date').value;
+  let hint = '';
+  if (weekly) hint = f.days.length ? repeatLabel('custom', date || ymd(new Date()), { days: f.days, every: f.every }) : 'Choisis au moins un jour.';
+  else if (DAY_RE.test(date || '') && f.freq !== 'once') hint = repeatLabel(f.freq, date);
+  if (!$('#chore-rotate-row').hidden && $('#chore-rotate').checked) hint += `${hint ? '. ' : ''}${f.every === 2 || ['monthly', 'bimonthly', 'quarterly'].includes(f.freq) ? 'Chacun son tour, à chaque fois' : 'Chacun son tour, une semaine sur deux'}`;
+  $('#chore-hint').textContent = hint;
+}
+
+function saveChore(e) {
+  e.preventDefault();
+  const err = $('#chore-error');
+  const fail = (m) => { err.textContent = m; err.hidden = false; };
+  const name = $('#chore-name').value.trim().slice(0, 80);
+  if (!name) return fail('Écris le nom de la tâche.');
+  const f = S.choreForm;
+  const today = ymd(new Date());
+  const monday = choreWeek();
+  const startDefault = ymd(monday) > today ? ymd(monday) : today;
+  let date = startDefault;
+  let repeat = null;
+  if (f.freq === 'days') {
+    if (!f.days.length) return fail('Choisis au moins un jour.');
+    repeat = { freq: 'custom', days: customDays({ days: f.days }), every: f.every };
+  } else if (f.freq === 'daily') {
+    repeat = { freq: 'daily' };
+  } else {
+    date = $('#chore-date').value;
+    if (!DAY_RE.test(date || '')) return fail('Choisis une date.');
+    if (f.freq !== 'once') repeat = { freq: f.freq };
+  }
+  const assignee = $('#chore-who').dataset.value || S.uid;
+  const fields = {
+    title: name, category: 'menage', assignee,
+    room: $('#chore-room').dataset.value || '',
+    effort: Number($('#chore-points').dataset.value) || 1,
+    rotate: assignee !== 'both' && $('#chore-rotate').checked,
+  };
+  const t = S.editingChore;
+  const stamp = { updatedAt: serverTimestamp(), updatedBy: S.uid };
+  const fresh = (extra) => ({
+    ...fields, ...extra, time: '', comment: '', private: false, completions: {}, deleted: false,
+    createdBy: S.uid, createdAt: Date.now(), ...stamp, v: DATA_VERSION,
+  });
+  if (!t) {
+    track(setDoc(doc(collection(db, 'tasks')), fresh({ date, repeat })));
+  } else if (S.choreForm.initial === schedKey(f, date)) {
+    // Même fréquence : on ne touche qu'au nom, à la pièce, aux points et au responsable
+    track(updateDoc(doc(db, 'tasks', t.id), { ...fields, ...stamp }));
+  } else if (t.date >= today && !Object.keys(t.completions || {}).length) {
+    // Pas encore commencée : on peut changer la fréquence sur place
+    track(updateDoc(doc(db, 'tasks', t.id), { ...fields, date, repeat, ...stamp }));
+  } else {
+    // Déjà commencée : l'ancienne s'arrête hier (son historique reste intact),
+    // une nouvelle prend le relais avec la nouvelle fréquence.
+    const start = date < today ? today : date;
+    const keep = Object.fromEntries(Object.entries(t.completions || {}).filter(([d]) => d >= start));
+    track(updateDoc(doc(db, 'tasks', t.id), { until: ymd(addDays(parseYmd(today), -1)), ...stamp }));
+    track(setDoc(doc(collection(db, 'tasks')), { ...fresh({ date: start, repeat }), completions: keep }));
+  }
+  $('#chore-sheet').close();
+  renderView();
+}
+
+// Retirer une tâche du planning sans perdre ce qui a déjà été fait
+async function retireChore() {
+  const t = S.editingChore;
+  if (!t) return;
+  const today = ymd(new Date());
+  const started = t.date < today || Object.keys(t.completions || {}).length;
+  const ok = await confirmDialog('Retirer cette tâche ?', started
+    ? 'Elle disparaît du planning à partir d\'aujourd\'hui. Ce qui a déjà été fait reste dans l\'historique.'
+    : 'Elle disparaît du planning.', 'Retirer', true);
+  if (!ok) return;
+  $('#chore-sheet').close();
+  const stamp = { updatedAt: serverTimestamp(), updatedBy: S.uid };
+  if (started && freqOf(t)) {
+    track(updateDoc(doc(db, 'tasks', t.id), { until: ymd(addDays(parseYmd(today), -1)), ...stamp }));
+    toast('Tâche retirée du planning', { label: 'Annuler', run: () => track(updateDoc(doc(db, 'tasks', t.id), { until: deleteField(), ...stamp })) });
+  } else {
+    track(updateDoc(doc(db, 'tasks', t.id), { deleted: true, deletedAt: Date.now(), ...stamp }));
+    toast('Tâche retirée', { label: 'Annuler', run: () => track(updateDoc(doc(db, 'tasks', t.id), { deleted: false, deletedAt: deleteField(), ...stamp })) });
+  }
 }
 
 // ---------- Budget : partage au prorata des revenus ----------
@@ -2221,6 +2466,7 @@ function cleanTask(t, validUids) {
   if (t.rotate === true && assignee !== 'both') out.rotate = true;
   const mv = movesOf(t);
   if (Object.keys(mv).length) out.moves = mv;
+  if (untilOf(t)) out.until = untilOf(t);
   if (out.deleted) out.deletedAt = typeof t.deletedAt === 'number' ? t.deletedAt : Date.now();
   return out;
 }
@@ -2573,6 +2819,13 @@ function bindUi() {
   $('#tab-home').addEventListener('click', () => setView('home'));
   $('#tab-cal').addEventListener('click', () => setView(S.calView || 'week'));
   $('#tab-menage').addEventListener('click', () => setView('menage'));
+  $('#chore-form').addEventListener('submit', saveChore);
+  $('#chore-cancel').addEventListener('click', () => $('#chore-sheet').close());
+  $('#chore-delete').addEventListener('click', retireChore);
+  $('#chore-freq').addEventListener('change', () => { S.choreForm.freq = $('#chore-freq').value; updateChoreForm(); });
+  $('#chore-every2').addEventListener('change', updateChoreForm);
+  $('#chore-date').addEventListener('change', updateChoreForm);
+  $('#chore-rotate').addEventListener('change', updateChoreForm);
   $('#tab-shop').addEventListener('click', () => setView('shop'));
   $('#tab-budget').addEventListener('click', () => setView('budget'));
   $('#prev-btn').addEventListener('click', () => goStep(-1));
@@ -2619,6 +2872,7 @@ function bindUi() {
   $('#fab').addEventListener('click', () => {
     const today = new Date();
     if (S.view === 'month') { openTask(null, S.selDay); return; }
+    if (S.view === 'menage') { openChore(null); return; }
     if (S.view !== 'week') { openTask(null, ymd(today)); return; }
     const inWeek = ymd(mondayOf(today)) === ymd(S.weekStart);
     openTask(null, inWeek ? ymd(today) : ymd(S.weekStart));
