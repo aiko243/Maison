@@ -9,7 +9,11 @@ Elle s'installe sur l'écran d'accueil de l'iPhone et d'Android, et se synchroni
 - **Catégories** : ménage, rendez-vous, administratif, budget, sport, courses. Une heure peut être ajoutée (facultatif).
 - **Cadenas** dans la fiche : un élément pour soi peut être rendu privé. L'autre voit seulement « Privé » et l'heure.
 - **Listes** : les courses, rangées par magasin.
-- **Budget** : l'onglet est là, la page viendra plus tard.
+- **Budget** : partage des dépenses communes au prorata des revenus, mois par mois.
+  - *Le mois* : revenus, charges fixes (récurrentes ou non), enveloppes par catégorie, dépenses ponctuelles, marge de sécurité, puis « qui verse combien » et le réel du mois.
+  - *Import d'un relevé* du compte commun (CSV) : aperçu, catégories proposées, doublons et virements entre vos comptes reconnus, rien n'est enregistré sans votre validation. L'appli retient vos corrections par commerçant.
+  - *Synthèse* : revenus, prévu / réel, versements, reste à vivre, solde du compte commun, épargne, évolution sur 6 mois.
+  - *Épargne* : projets à deux ou personnels, objectif, déjà épargné, versement mensuel.
 - Répétitions : chaque jour, chaque semaine, toutes les 2 semaines, chaque mois, tous les 3 mois.
 - Mode clair/sombre (Réglages), indicateur de sauvegarde en haut, copies automatiques, export/import.
 
@@ -49,6 +53,9 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 | Éléments privés | Le vrai titre d'un élément privé est rangé à part, et la base refuse de le montrer à l'autre compte. Ce n'est pas qu'un affichage : même en trafiquant l'app, il ne pourrait pas le lire. |
 | Pas de secret dans le code | La « clé » de `firebase-config.js` n'est qu'un identifiant de projet, prévu pour être public. |
 | HTTPS | GitHub Pages chiffre toutes les connexions. |
+| Relevés bancaires lus sur le téléphone | Le fichier CSV est lu dans l'appli, jamais envoyé à un service extérieur, et oublié dès la fiche fermée. Seules les opérations que vous validez sont enregistrées. Aucun identifiant bancaire n'est demandé. |
+| Opérations protégées | La base refuse une opération mal formée, et interdit de changer sa date, son montant ou son libellé d'origine. Une opération retirée est seulement masquée. |
+| Épargne personnelle | Un projet « pour moi » est visible par vous deux mais modifiable seulement par son propriétaire. |
 | Politique de contenu (CSP) | Le navigateur refuse d'exécuter du code venant d'un autre site que le vôtre et Firebase. |
 | Textes affichés « tels quels » | Ce que vous tapez n'est jamais interprété comme du code (protection contre l'injection). |
 | Mot de passe oublié | Lien de réinitialisation envoyé par e-mail, sans révéler si le compte existe. |
@@ -62,7 +69,7 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 | Niveau | Comment ça marche |
 |---|---|
 | **En ligne, en continu** | Chaque modification part sur Firebase en quelques secondes. Hors ligne, elle est gardée sur le téléphone et envoyée toute seule au retour du réseau. |
-| **Copie automatique par jour** | À la première ouverture de la journée, l'app enregistre une copie complète (tâches, notes, rappels, actions, courses). Les 35 derniers jours sont conservés. (Les sauvegardes intégrées de Firebase sont payantes : c'est l'alternative gratuite.) |
+| **Copie automatique par jour** | À la première ouverture de la journée, l'app enregistre une copie complète (tâches, notes, rappels, actions, courses, budget, opérations bancaires, épargne). Les 35 derniers jours sont conservés. Quand la copie dépasse la taille d'un document Firebase (1 Mo), les opérations bancaires sont rangées dans des morceaux à part, relus à la restauration. (Les sauvegardes intégrées de Firebase sont payantes : c'est l'alternative gratuite.) |
 | **Éléments privés** | Chacun a en plus sa propre copie du jour de ses éléments privés, que lui seul peut lire. Elle est remise en place quand on restaure la copie du même jour. |
 | **Fichier sur l'appareil** | *⋯ → Télécharger une copie* : un fichier `.json` à garder dans Fichiers, Drive, etc. Indispensable en cas de problème avec le compte Firebase lui-même. Conseil : une fois par mois. |
 | **Restaurer** | *⋯ → Copies en ligne → Restaurer*, ou *Importer un fichier*. Avant chaque restauration, une copie de l'état actuel est faite automatiquement : on peut toujours revenir en arrière. |
@@ -72,6 +79,8 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 - 🟠 *Enregistrement…* / *Hors ligne · en attente d'envoi* — gardé sur le téléphone, partira tout seul
 - ⚪ *Hors ligne* — rien en attente
 - 🔴 *Échec de l'enregistrement* — une modification a été refusée
+
+**Budget** : n'importez que le relevé du **compte commun**. Un relevé de compte personnel serait visible par l'autre compte.
 
 **Notes partagées** : elles sont protégées comme le reste (visibles par vous deux uniquement), mais évitez d'y mettre des codes bancaires ou des mots de passe importants.
 
@@ -86,6 +95,7 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 | `index.html` | Les écrans |
 | `style.css` | L'apparence (clair et sombre) |
 | `app.js` | Le fonctionnement |
+| `budget-core.js` | Les calculs du budget et la lecture des relevés (testés : `node --test tests/`) |
 | `firebase-config.js` | L'adresse de votre projet Firebase |
 | `firestore.rules` | Modèle des règles de sécurité (à coller dans la console, à refaire quand ce fichier change) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installation sur l'écran d'accueil et ouverture hors ligne |
@@ -102,3 +112,13 @@ Au premier lancement, chacun se connecte avec son e-mail et son mot de passe, pu
 3. Sur chaque téléphone, fermer et rouvrir l'app une fois.
 
 Vos tâches existantes ne bougent pas : elles sont rangées dans « Ménage » et gardent tout leur historique.
+
+---
+
+## 6. Passer à la version 4 (budget) — dans cet ordre
+
+1. **Règles d'abord** : Firestore → Règles, coller le nouveau `firestore.rules`, remettre vos deux UID, **Publier**. Sans ça, l'appli affiche le budget comme avant et prévient que les règles sont à mettre à jour.
+2. **Ensuite le code** : fusionner la mise à jour sur `main`.
+3. Sur chaque téléphone, fermer et rouvrir l'app une fois.
+
+Vos revenus, charges, courses et dépenses ponctuelles ne bougent pas : ils deviennent la fiche du mois en cours. Le calcul « qui verse combien » est le même qu'avant, au centime près.

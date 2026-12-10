@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.4.0">
-  <script src="theme-init.js?v=3.4.0"></script>
-  <script type="module" src="app.js?v=3.4.0"></script>
+  <link rel="stylesheet" href="style.css?v=4.0.0">
+  <script src="theme-init.js?v=4.0.0"></script>
+  <script type="module" src="app.js?v=4.0.0"></script>
 </head>
 <body>
 
@@ -379,6 +379,12 @@
         <button type="submit" class="btn-primary" id="pw-submit">Changer</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Import d'un relevé bancaire (lu sur l'appareil, jamais envoyé) -->
+  <dialog id="import-sheet" class="sheet import-sheet" aria-label="Importer un relevé bancaire">
+    <span class="grip" aria-hidden="true"></span>
+    <div id="import-body"></div>
   </dialog>
 
   <!-- Confirmation -->
