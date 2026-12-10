@@ -50,20 +50,21 @@ service cloud.firestore {
     function validTask(d) {
       return d.keys().hasAll(['title', 'date', 'assignee', 'completions', 'deleted', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
         && d.keys().hasOnly(['title', 'date', 'time', 'endTime', 'category', 'private', 'assignee', 'comment', 'completions', 'repeat',
-                             'room', 'priority', 'effort', 'dueDays', 'rotate', 'moves',
+                             'room', 'priority', 'effort', 'dueDays', 'rotate', 'moves', 'who',
                              'deleted', 'deletedAt', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy', 'v'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
         && (!('time' in d) || (d.time is string && (d.time == '' || d.time.matches('^[0-2][0-9]:[0-5][0-9]$'))))
         && (!('endTime' in d) || (d.endTime is string && (d.endTime == '' || d.endTime.matches('^[0-2][0-9]:[0-5][0-9]$'))))
         && (!('category' in d) || d.category in ['menage', 'rdv', 'admin', 'budget', 'sport', 'courses',
                                                  'travail', 'perso', 'couple', 'famille', 'loisirs', 'autre'])
-        // Module ménage : pièce, priorité, charge de travail, marge avant retard, rotation, reports
+        // Module ménage : pièce, priorité, points, marge avant retard, rotation, reports, responsable par occurrence
         && (!('room' in d) || (d.room is string && d.room.size() <= 30))
         && (!('priority' in d) || d.priority in ['low', 'normal', 'high'])
-        && (!('effort' in d) || d.effort in [1, 2, 3])
+        && (!('effort' in d) || (d.effort is int && d.effort >= 1 && d.effort <= 5))
         && (!('dueDays' in d) || (d.dueDays is int && d.dueDays >= 0 && d.dueDays <= 60))
         && (!('rotate' in d) || d.rotate is bool)
         && (!('moves' in d) || (d.moves is map && d.moves.size() <= 400))
+        && (!('who' in d) || (d.who is map && d.who.size() <= 400))
         && (!('private' in d) || d.private is bool)
         // Privé : seulement pour soi, et la tâche partagée ne garde ni titre ni commentaire
         && (!d.get('private', false) || (d.assignee == request.auth.uid && d.title == 'Privé' && d.get('comment', '') == ''))

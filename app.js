@@ -21,7 +21,7 @@ const DATA_VERSION = 1;          // version du format des données (on ne fait q
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
 // Couleurs des personnes : des tons d'encre sobres, qui vont avec le papier
-const COLORS = ['#3F5F7A', '#A86A2C', '#5F7A55', '#8A4B3C', '#6B5B8A', '#4F7F7A'];
+const COLORS = ['#3F5F7A', '#A86A2C', '#5F7A55', '#8A4B3C', '#6B5B8A', '#4F7F7A', '#B47B84'];
 // Anciennes couleurs -> nouvelles, pour que les profils déjà créés suivent le style du carnet
 const OLD_COLORS = {
   '#E2557F': '#8A4B3C', '#7A68DB': '#6B5B8A', '#24A07F': '#5F7A55', '#E5862E': '#A86A2C', '#3384D6': '#3F5F7A', '#B8932A': '#A86A2C',
@@ -768,13 +768,18 @@ function occurrences(t, from, to) {
 // ---------- Fondations du module ménage ----------
 // Champs facultatifs d'une tâche (une tâche sans eux se comporte comme avant) :
 //  endTime  heure de fin 'HH:MM'          room      pièce (texte libre)
-//  priority 'low' | 'normal' | 'high'      effort    charge de travail : 1 léger, 2 moyen, 3 gros
+//  priority 'low' | 'normal' | 'high'      effort    points de charge de travail, de 1 à 5
+//  who      { 'jour': uid | 'both' } : responsable changé pour une seule occurrence (prioritaire sur la rotation)
 //  dueDays  jours de marge avant « en retard »
 //  rotate   true = alterne entre les deux personnes (par semaine, ou par mois pour les répétitions mensuelles)
 //  moves    { 'jour prévu': 'nouveau jour' } : report d'une seule occurrence
-const EFFORTS = [[1, 'Léger'], [2, 'Moyen'], [3, 'Gros']];
 const PRIORITIES = [['low', 'Basse'], ['normal', 'Normale'], ['high', 'Haute']];
-function effortOf(t) { return [1, 2, 3].includes(t.effort) ? t.effort : 1; }
+function effortOf(t) { return Number.isInteger(t.effort) && t.effort >= 1 && t.effort <= 5 ? t.effort : 1; }
+function whoOf(t) {
+  const out = {};
+  if (t.who && typeof t.who === 'object') for (const [d, u] of Object.entries(t.who)) if (DAY_RE.test(d) && typeof u === 'string' && u) out[d] = u;
+  return out;
+}
 function priorityOf(t) { return ['low', 'high'].includes(t.priority) ? t.priority : 'normal'; }
 function dueDaysOf(t) { return Number.isInteger(t.dueDays) && t.dueDays >= 0 && t.dueDays <= 60 ? t.dueDays : 0; }
 function endTimeOf(t) { return typeof t.endTime === 'string' && /^\d{2}:\d{2}$/.test(t.endTime) ? t.endTime : ''; }
@@ -793,6 +798,8 @@ function plannedOf(t, ds) {
 }
 // Qui s'en occupe ce jour-là (rotation comprise)
 function assigneeOn(t, ds) {
+  const manual = whoOf(t)[ds];
+  if (manual === 'both' || orderedUids().includes(manual)) return manual;
   if (!t.rotate || t.assignee === 'both') return t.assignee;
   const [a, b] = orderedUids();
   if (!b || (t.assignee !== a && t.assignee !== b)) return t.assignee;
@@ -2207,7 +2214,9 @@ function cleanTask(t, validUids) {
   if (endTimeOf(t)) out.endTime = endTimeOf(t);
   if (roomOf(t)) out.room = roomOf(t).slice(0, 30);
   if (['low', 'normal', 'high'].includes(t.priority)) out.priority = t.priority;
-  if ([1, 2, 3].includes(t.effort)) out.effort = t.effort;
+  if (Number.isInteger(t.effort) && t.effort >= 1 && t.effort <= 5) out.effort = t.effort;
+  const who = Object.fromEntries(Object.entries(whoOf(t)).filter(([, u]) => u === 'both' || validUids.includes(u)));
+  if (Object.keys(who).length) out.who = who;
   if (Number.isInteger(t.dueDays) && t.dueDays >= 0 && t.dueDays <= 60) out.dueDays = t.dueDays;
   if (t.rotate === true && assignee !== 'both') out.rotate = true;
   const mv = movesOf(t);
