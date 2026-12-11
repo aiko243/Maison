@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.7.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -54,6 +54,7 @@ const S = {
   notes: new Map(),     // notes partagées et rappels
   shopping: new Map(),  // liste de courses
   stores: null,         // magasins, dans l'ordre choisi
+  library: null,        // bibliothèque de tâches de ménage (null = liste de départ)
   // Onglet choisi dans les courses : '*' = tous, '' = sans magasin, sinon l'id du magasin
   shopStore: (() => { try { const v = localStorage.getItem('shopTab'); return v === null ? '*' : (v === '-' ? '' : v); } catch { return '*'; } })(),
   actions: null,        // liste des actions (icône + nom), null = liste par défaut
@@ -270,7 +271,7 @@ function start() {
 
 function onLogout() {
   unsubs.forEach((u) => u()); unsubs = [];
-  Object.assign(S, { uid: null, members: {}, membersReady: false, tasks: new Map(), notes: new Map(), shopping: new Map(), stores: null, actions: null, pend: {}, synced: false, lastBackupAt: null, view: 'home', secrets: new Map(), filter: 'all', budget: null, spends: new Map(), budgetMonth: null });
+  Object.assign(S, { uid: null, members: {}, membersReady: false, tasks: new Map(), notes: new Map(), shopping: new Map(), stores: null, library: null, actions: null, pend: {}, synced: false, lastBackupAt: null, view: 'home', secrets: new Map(), filter: 'all', budget: null, spends: new Map(), budgetMonth: null });
   mainStarted = false;
   $('#login-password').value = '';
   show('login');
@@ -403,6 +404,12 @@ function enterMain() {
     if ($('#actions-dialog').open) renderActionsManager();
     if ($('#task-sheet').open) renderShortcuts();
     renderStatus();
+  }, softListenError));
+  unsubs.push(onSnapshot(doc(db, 'config', 'library'), { includeMetadataChanges: true }, (snap) => {
+    S.library = snap.exists() ? cleanLibrary(snap.data().items) : null;
+    onMeta('config', snap.metadata);
+    if ($('#library-dialog').open) renderLibrary();
+    if ($('#chore-sheet').open) { renderChoreSuggest(); renderChoreSaveLib(); }
   }, softListenError));
   unsubs.push(onSnapshot(
     query(collection(db, 'shopping'), where('deleted', '==', false)),
@@ -1638,6 +1645,7 @@ function planView(monday) {
       list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(rowOf),
       h('button', { type: 'button', class: 'plan-add', onclick: () => openChore(null, r), text: `+ Ajouter ${r ? `en ${r.toLowerCase()}` : 'une tâche'}` }))))];
   if (!tasks.length) out.push(h('p', { class: 'empty', text: 'Le planning est vide. Ajoute votre première tâche avec le bouton +.' }));
+  out.push(h('div', { class: 'plan-tools' }, h('button', { type: 'button', class: 'link-btn', onclick: openLibrary, text: 'Gérer la bibliothèque de tâches' })));
   out.push(h('div', { class: 'plan-legend' },
     ...orderedUids().map((u) => h('span', {}, h('i', { class: 'cell on', vars: { '--c': colorOf(u) } }), nameOf(u))),
     h('span', {}, h('i', { class: 'cell on' }), 'Ensemble'),
@@ -1650,6 +1658,110 @@ const CHORE_FREQS = [
   ['days', 'Certains jours de la semaine'], ['daily', 'Tous les jours'], ['every2days', 'Tous les 2 jours'],
   ['monthly', 'Une fois par mois'], ['bimonthly', 'Tous les 2 mois'], ['quarterly', 'Tous les 3 mois'], ['once', 'Une seule fois'],
 ];
+
+// ---------- Bibliothèque de tâches ----------
+// Liste de départ, utilisée tant que vous n'avez rien modifié. p = points de charge (1 à 5).
+const DEFAULT_LIBRARY = [
+  ['Cuisine', [['Ranger la cuisine', 1], ['Faire la vaisselle', 1], ['Nettoyer les plans de travail', 1], ['Nettoyer l\'évier', 1],
+    ['Nettoyer les plaques', 2], ['Nettoyer le micro-ondes', 2], ['Nettoyer le réfrigérateur', 3], ['Nettoyer les placards', 3], ['Nettoyer le four', 4]]],
+  ['Salle de bain', [['Nettoyer le lavabo', 1], ['Nettoyer les miroirs', 1], ['Nettoyer les toilettes', 2], ['Nettoyer la douche', 2],
+    ['Nettoyer la baignoire', 2], ['Nettoyer la salle de bain', 3], ['Nettoyer les joints', 3]]],
+  ['Salon', [['Ranger les surfaces', 1], ['Passer l\'aspirateur', 2], ['Passer la serpillière', 2], ['Faire les poussières', 2], ['Nettoyer les vitres', 3]]],
+  ['Chambre', [['Faire le lit', 1], ['Faire les poussières', 1], ['Changer les draps', 2], ['Passer l\'aspirateur', 2]]],
+  ['Entretien général', [['Sortir les poubelles', 1], ['Nettoyer les filtres des appareils', 2], ['Nettoyer les sols', 3]]],
+  ['Linge', [['Faire une lessive', 1], ['Étendre le linge', 1], ['Plier le linge', 1], ['Ranger le linge', 1]]],
+  ['Courses', [['Faire la liste de courses', 1], ['Faire les courses', 2]]],
+].flatMap(([r, list]) => list.map(([n, p]) => ({ n, r, p })));
+const choreRoom = () => { const v = $('#chore-room').dataset.value || ''; return v === '-' ? '' : v; };
+function libraryItems() { return S.library || DEFAULT_LIBRARY; }
+const sameName = (a, b) => a.trim().toLocaleLowerCase('fr') === b.trim().toLocaleLowerCase('fr');
+const ptsLabel = (n) => `${n} pt${n > 1 ? 's' : ''}`;
+
+// Suggestions de la pièce choisie, sous le nom (seulement pour une nouvelle tâche)
+function renderChoreSuggest() {
+  const box = $('#chore-suggest');
+  if (S.editingChore) { box.replaceChildren(); return; }
+  // Aucune pièce choisie (« - ») : toute la bibliothèque, et toucher une tâche choisit aussi sa pièce
+  const room = $('#chore-room').dataset.value ?? '-';
+  const items = libraryItems().filter((x) => (room === '-' ? true : room ? x.r === room : !ROOMS.includes(x.r)));
+  box.replaceChildren(...items.map((x) => h('button', {
+    type: 'button', 'aria-pressed': 'false', 'data-n': x.n,
+    onclick: () => {
+      $('#chore-name').value = x.n;
+      if (room === '-') renderOpts('#chore-room', [...ROOMS.map((r) => ({ v: r, label: r })), { v: '', label: 'Autre' }],
+        ROOMS.includes(x.r) ? x.r : '', () => { renderChoreSuggest(); renderChoreSaveLib(); });
+      renderOpts('#chore-points', [1, 2, 3, 4, 5].map((n) => ({ v: String(n), label: String(n) })), String(x.p));
+      renderChoreSaveLib();
+    },
+  }, x.n, ' ', h('small', { text: ptsLabel(x.p) }))));
+}
+// « Ajouter à la bibliothèque » : seulement pour un nom qui n'y est pas encore
+function renderChoreSaveLib() {
+  const name = $('#chore-name').value.trim();
+  const room = choreRoom();
+  const known = libraryItems().some((x) => sameName(x.n, name) && x.r === room);
+  $('#chore-savelib-row').hidden = !!S.editingChore || !name || known;
+  for (const b of $('#chore-suggest').children) b.setAttribute('aria-pressed', String(sameName(b.dataset.n || '', name)));
+}
+function saveLibrary(items) {
+  S.library = items;
+  track(setDoc(doc(db, 'config', 'library'), { items, updatedAt: serverTimestamp(), updatedBy: S.uid }));
+}
+function openLibrary() {
+  S.libEdit = null;
+  renderLibrary();
+  $('#library-dialog').showModal();
+}
+function renderLibrary() {
+  const items = libraryItems();
+  const rooms = [...ROOMS, ...new Set(items.map((x) => x.r).filter((r) => !ROOMS.includes(r)))];
+  const edit = S.libEdit;
+  $('#library-list').replaceChildren(...rooms.map((r) => {
+    const list = items.map((x, i) => [x, i]).filter(([x]) => x.r === r);
+    if (!list.length) return null;
+    return h('section', {},
+      h('h3', { class: 'lib-room', text: r || 'Autre' }),
+      h('ul', { class: 'actions-list' }, list.map(([x, i]) => h('li', { class: edit === i ? 'is-editing' : null },
+        h('button', { type: 'button', class: 'lib-item-name', onclick: () => { S.libEdit = i; renderLibrary(); $('#library-name').focus(); }, text: x.n }),
+        h('span', { class: 'lib-pts', text: ptsLabel(x.p) }),
+        h('button', {
+          type: 'button', class: 'icon-btn small', 'aria-label': `Retirer ${x.n} de la bibliothèque`,
+          onclick: () => {
+            S.libEdit = null;
+            saveLibrary(items.filter((_, k) => k !== i));
+            renderLibrary();
+            toast('Retirée de la bibliothèque', { label: 'Annuler', run: () => { saveLibrary(items); renderLibrary(); } });
+          },
+        }, svgArrow('del'))))));
+  }).filter(Boolean));
+  // Formulaire : ajout, ou modification de la tâche touchée
+  const cur = edit != null ? items[edit] : null;
+  $('#library-form-title').textContent = cur ? 'Modifier la tâche' : 'Nouvelle tâche';
+  $('#library-submit').textContent = cur ? 'Enregistrer' : 'Ajouter';
+  $('#library-cancel-edit').hidden = !cur;
+  $('#library-name').value = cur ? cur.n : '';
+  $('#library-room').replaceChildren(...[...ROOMS, ''].map((r) => h('option', { value: r, text: r || 'Autre' })));
+  $('#library-room').value = cur ? (ROOMS.includes(cur.r) ? cur.r : '') : ROOMS[0];
+  $('#library-points').replaceChildren(...[1, 2, 3, 4, 5].map((n) => h('option', { value: String(n), text: ptsLabel(n) })));
+  $('#library-points').value = String(cur ? cur.p : 1);
+  $('#library-error').hidden = true;
+}
+function saveLibraryItem(e) {
+  e.preventDefault();
+  const n = $('#library-name').value.trim().slice(0, 80);
+  const err = $('#library-error');
+  const fail = (m) => { err.textContent = m; err.hidden = false; };
+  if (!n) return fail('Écris le nom de la tâche.');
+  const item = { n, r: $('#library-room').value, p: Number($('#library-points').value) || 1 };
+  const items = [...libraryItems()];
+  if (items.some((x, i) => i !== S.libEdit && sameName(x.n, n) && x.r === item.r)) return fail('Cette tâche est déjà dans la bibliothèque pour cette pièce.');
+  if (S.libEdit == null && items.length >= 120) return fail('La bibliothèque est pleine (120 tâches). Retires-en une d\'abord.');
+  if (S.libEdit != null) items[S.libEdit] = item; else items.push(item);
+  S.libEdit = null;
+  saveLibrary(items);
+  renderLibrary();
+}
+
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // lundi → dimanche
 function formOfTask(t) {
   const f = freqOf(t);
@@ -1672,7 +1784,8 @@ function openChore(t, room) {
   $('#chore-sheet-title').textContent = t ? 'Modifier la tâche' : 'Nouvelle tâche';
   $('#chore-name').value = t ? titleOf(t) : '';
   renderOpts('#chore-room', [...ROOMS.map((r) => ({ v: r, label: r })), { v: '', label: 'Autre' }],
-    t ? (ROOMS.includes(roomOf(t)) ? roomOf(t) : '') : (room ?? ''));
+    t ? (ROOMS.includes(roomOf(t)) ? roomOf(t) : '') : (room ?? '-'), () => { renderChoreSuggest(); renderChoreSaveLib(); });
+  $('#chore-savelib').checked = false;
   renderOpts('#chore-who', [
     ...orderedUids().map((u) => ({ v: u, label: nameOf(u), dots: h('i', { class: 'dot-p', vars: { '--c': colorOf(u) } }) })),
     { v: 'both', label: 'Ensemble', dots: h('i', { class: 'dot-p both' }) },
@@ -1686,6 +1799,8 @@ function openChore(t, room) {
   $('#chore-delete').hidden = !t;
   $('#chore-error').hidden = true;
   updateChoreForm();
+  renderChoreSuggest();
+  renderChoreSaveLib();
   $('#chore-sheet').showModal();
 }
 function renderChoreDays() {
@@ -1742,11 +1857,14 @@ function saveChore(e) {
   const assignee = $('#chore-who').dataset.value || S.uid;
   const fields = {
     title: name, category: 'menage', assignee,
-    room: $('#chore-room').dataset.value || '',
+    room: choreRoom(),
     effort: Number($('#chore-points').dataset.value) || 1,
     rotate: assignee !== 'both' && $('#chore-rotate').checked,
   };
   const t = S.editingChore;
+  if (!$('#chore-savelib-row').hidden && $('#chore-savelib').checked && libraryItems().length < 120) {
+    saveLibrary([...libraryItems(), { n: name, r: fields.room, p: fields.effort }]);
+  }
   const stamp = { updatedAt: serverTimestamp(), updatedBy: S.uid };
   const fresh = (extra) => ({
     ...fields, ...extra, time: '', comment: '', private: false, completions: {}, deleted: false,
@@ -2308,11 +2426,13 @@ async function collectData(fromServer) {
   const members = {};
   ms.forEach((d) => { const m = d.data(); members[d.id] = { name: m.name, color: m.color }; });
   let actionsList = null;
+  let libraryList = null;
   cs.forEach((d) => {
     if (d.id === 'actions' && Array.isArray(d.data().items)) actionsList = d.data().items;
     if (d.id === 'stores' && Array.isArray(d.data().items)) storesList = d.data().items;
+    if (d.id === 'library' && Array.isArray(d.data().items)) libraryList = d.data().items;
   });
-  return { app: 'maison', format: 3, dataVersion: DATA_VERSION, exportedAt: new Date().toISOString(), members, tasks, notes, actions: actionsList, shopping, stores: storesList, budget, spends };
+  return { app: 'maison', format: 3, dataVersion: DATA_VERSION, exportedAt: new Date().toISOString(), members, tasks, notes, actions: actionsList, shopping, stores: storesList, library: libraryList, budget, spends };
 }
 
 // Mes éléments privés (titre et commentaire). Ils ne vont jamais dans les copies partagées.
@@ -2523,6 +2643,15 @@ function cleanStores(list) {
     .slice(0, 30).map((x) => ({ id: x.id, name: x.name.trim().slice(0, 30) }));
 }
 
+function cleanLibrary(list) {
+  if (!Array.isArray(list)) return null;
+  return list.filter((x) => x && typeof x.n === 'string' && x.n.trim()).slice(0, 120).map((x) => ({
+    n: x.n.trim().slice(0, 80),
+    r: typeof x.r === 'string' ? x.r.trim().slice(0, 30) : '',
+    p: Number.isInteger(x.p) && x.p >= 1 && x.p <= 5 ? x.p : 1,
+  }));
+}
+
 function cleanActions(list) {
   if (!Array.isArray(list)) return null;
   const out = list.filter((a) => a && typeof a.e === 'string' && (a.e === '' || ONE_EMOJI_RE.test(a.e)) && typeof a.label === 'string' && a.label.trim())
@@ -2618,6 +2747,8 @@ async function restoreFrom(data, label, backupId) {
     }
     const storesClean = cleanStores(data.stores);
     if (storesClean) ops.push((b) => b.set(doc(db, 'config', 'stores'), { items: storesClean, updatedAt: serverTimestamp(), updatedBy: S.uid }));
+    const lib = cleanLibrary(data.library);
+    if (lib) ops.push((b) => b.set(doc(db, 'config', 'library'), { items: lib, updatedAt: serverTimestamp(), updatedBy: S.uid }));
     const acts = cleanActions(data.actions);
     if (acts) ops.push((b) => b.set(doc(db, 'config', 'actions'), { items: acts, updatedAt: serverTimestamp(), updatedBy: S.uid }));
     // Budget : réglages et dépenses ponctuelles
@@ -2822,6 +2953,10 @@ function bindUi() {
   $('#chore-form').addEventListener('submit', saveChore);
   $('#chore-cancel').addEventListener('click', () => $('#chore-sheet').close());
   $('#chore-delete').addEventListener('click', retireChore);
+  $('#chore-name').addEventListener('input', renderChoreSaveLib);
+  $('#library-close').addEventListener('click', () => $('#library-dialog').close());
+  $('#library-form').addEventListener('submit', saveLibraryItem);
+  $('#library-cancel-edit').addEventListener('click', () => { S.libEdit = null; renderLibrary(); });
   $('#chore-freq').addEventListener('change', () => { S.choreForm.freq = $('#chore-freq').value; updateChoreForm(); });
   $('#chore-every2').addEventListener('change', updateChoreForm);
   $('#chore-date').addEventListener('change', updateChoreForm);
@@ -2916,7 +3051,7 @@ function bindUi() {
     if (ok) { $('#menu-sheet').close(); signOut(auth); }
   });
 
-  [$('#task-sheet'), $('#menu-sheet'), $('#actions-dialog'), $('#stores-dialog')].forEach(closeOnBackdrop);
+  [$('#task-sheet'), $('#menu-sheet'), $('#actions-dialog'), $('#stores-dialog'), $('#library-dialog')].forEach(closeOnBackdrop);
 
   // Au retour sur l'app (le lendemain par exemple) : on revient à aujourd'hui et on refait la copie du jour si besoin
   let hiddenAt = 0;

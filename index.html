@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.6.0">
-  <script src="theme-init.js?v=3.6.0"></script>
-  <script type="module" src="app.js?v=3.6.0"></script>
+  <link rel="stylesheet" href="style.css?v=3.7.0">
+  <script src="theme-init.js?v=3.7.0"></script>
+  <script type="module" src="app.js?v=3.7.0"></script>
 </head>
 <body>
 
@@ -217,11 +217,16 @@
       <span class="grip" aria-hidden="true"></span>
       <h2 id="chore-sheet-title">Nouvelle tâche</h2>
 
-      <label for="chore-name" class="label">Tâche</label>
-      <div class="title-row"><input id="chore-name" class="input-big" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" required></div>
-
       <span class="label">Pièce</span>
       <div class="opts" id="chore-room" role="radiogroup" aria-label="Pièce"></div>
+
+      <label for="chore-name" class="label">Tâche</label>
+      <div class="title-row"><input id="chore-name" class="input-big" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" required></div>
+      <div class="shortcuts" id="chore-suggest" aria-label="Tâches de la bibliothèque"></div>
+      <label class="switch-row" id="chore-savelib-row" hidden>
+        <span>Ajouter à la bibliothèque</span>
+        <input type="checkbox" id="chore-savelib" role="switch">
+      </label>
 
       <span class="label">Qui</span>
       <div class="opts" id="chore-who" role="radiogroup" aria-label="Qui la fait"></div>
@@ -254,6 +259,33 @@
         <span class="spacer"></span>
         <button type="button" class="btn-text" id="chore-cancel">Annuler</button>
         <button type="submit" class="btn-primary">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Bibliothèque de tâches de ménage -->
+  <dialog id="library-dialog" class="sheet">
+    <span class="grip" aria-hidden="true"></span>
+    <div class="sheet-head">
+      <h2>Bibliothèque</h2>
+      <button type="button" class="icon-btn" id="library-close" aria-label="Fermer">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+    </div>
+    <p class="muted small">Ces tâches sont proposées quand vous en ajoutez une au planning. Touchez une tâche pour la modifier.</p>
+    <div id="library-list"></div>
+    <form id="library-form" class="lib-form" novalidate>
+      <h3 class="label" id="library-form-title">Nouvelle tâche</h3>
+      <input id="library-name" class="box-in" type="text" maxlength="80" placeholder="Ex. Détartrer la bouilloire" aria-label="Nom de la tâche" autocomplete="off">
+      <div class="lib-row">
+        <label class="field"><span class="label">Pièce</span><select id="library-room"></select></label>
+        <label class="field"><span class="label">Points</span><select id="library-points"></select></label>
+      </div>
+      <p id="library-error" class="form-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-text" id="library-cancel-edit" hidden>Annuler la modification</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn-primary" id="library-submit">Ajouter</button>
       </div>
     </form>
   </dialog>
