@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.8.2">
-  <script src="theme-init.js?v=3.8.2"></script>
-  <script type="module" src="app.js?v=3.8.2"></script>
+  <link rel="stylesheet" href="style.css?v=3.8.3">
+  <script src="theme-init.js?v=3.8.3"></script>
+  <script type="module" src="app.js?v=3.8.3"></script>
 </head>
 <body>
 
@@ -228,7 +228,7 @@
         <input type="checkbox" id="chore-savelib" role="switch">
       </label>
 
-      <span class="label">Qui</span>
+      <span class="label" id="chore-who-label">Qui</span>
       <div class="opts" id="chore-who" role="radiogroup" aria-label="Qui la fait"></div>
       <label class="switch-row" id="chore-rotate-row">
         <span>Alterner entre nous deux</span>
@@ -238,6 +238,11 @@
       <span class="label">Fréquence</span>
       <div class="opts" id="chore-freq" role="radiogroup" aria-label="Fréquence"></div>
       <div class="opts days" id="chore-days" role="group" aria-label="Jours de la semaine"></div>
+      <label class="switch-row" id="chore-split-row">
+        <span>Se partager selon le jour</span>
+        <input type="checkbox" id="chore-split" role="switch">
+      </label>
+      <div id="chore-split-days" class="split-days" hidden></div>
       <label class="field" id="chore-sub-field">
         <span class="label">Laquelle</span>
         <select id="chore-sub"></select>
@@ -248,7 +253,7 @@
       </label>
       <p id="chore-hint" class="hint"></p>
 
-      <span class="label">Durée estimée</span>
+      <span class="label" id="chore-dur-label">Durée estimée</span>
       <div class="opts dur" id="chore-points" role="radiogroup" aria-label="Durée estimée"></div>
 
       <label class="switch-row toggle-card">
