@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.8.1';
+const APP_VERSION = '3.8.2';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -1650,6 +1650,10 @@ function tableView() {
       list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(rowOf))),
     h('button', { type: 'button', class: 'tb-add', onclick: () => openChore(null), text: '+ Ajouter une tâche' }),
   ];
+  // Tableau vide ou presque : proposer les tâches de départ en tête
+  if (tasks.length < 8) out.splice(1, 0, h('button', { type: 'button', class: 'tb-add tb-starter', onclick: addStarterChores },
+    h('b', { text: 'Remplir avec les tâches de départ' }), h('small', { text: 'Une vingtaine de tâches courantes, déjà réglées. Il ne reste qu\'à les attribuer.' })));
+  else out.push(h('div', { class: 'plan-tools' }, h('button', { type: 'button', class: 'link-btn', onclick: addStarterChores, text: 'Ajouter les tâches de départ manquantes' })));
   // Temps prévu cette semaine pour chacun
   const monday = mondayOf(new Date());
   const items = choreItems(ymd(monday), ymd(addDays(monday, 6)));
@@ -1657,6 +1661,58 @@ function tableView() {
   if (per.length) out.push(h('p', { class: 'tb-foot', text: `Cette semaine : ${per.map(([k, m]) => `${whoName(k)} ${fmtMin(m)}`).join(', ')}` }));
   out.push(h('div', { class: 'plan-tools' }, h('button', { type: 'button', class: 'link-btn', onclick: openLibrary, text: 'Gérer la bibliothèque de tâches' })));
   return out;
+}
+
+// Tâches de départ : un appartement type, à attribuer ensuite d'un toucher dans le tableau.
+// [nom, pièce, durée (1 = 10 min … 5 = 1 h), fréquence]. Jours : 0 = dimanche … 6 = samedi.
+const STARTER_CHORES = [
+  ['Faire la vaisselle', 'Cuisine', 1, { freq: 'daily' }],
+  ['Nettoyer les plans de travail', 'Cuisine', 1, { freq: 'custom', days: [1, 3, 5], every: 1 }],
+  ['Nettoyer les plaques', 'Cuisine', 2, { freq: 'custom', days: [6], every: 1 }],
+  ['Nettoyer le micro-ondes', 'Cuisine', 2, { freq: 'custom', days: [6], every: 2 }],
+  ['Nettoyer le réfrigérateur', 'Cuisine', 3, { freq: 'monthly' }],
+  ['Nettoyer le four', 'Cuisine', 4, { freq: 'quarterly' }],
+  ['Passer l\'aspirateur', 'Salon', 2, { freq: 'custom', days: [1, 4], every: 1 }],
+  ['Passer la serpillière', 'Salon', 2, { freq: 'custom', days: [6], every: 1 }],
+  ['Faire les poussières', 'Salon', 2, { freq: 'custom', days: [0], every: 1 }],
+  ['Nettoyer les vitres', 'Salon', 3, { freq: 'bimonthly' }],
+  ['Changer les draps', 'Chambre', 2, { freq: 'custom', days: [0], every: 2 }],
+  ['Nettoyer la douche', 'Salle de bain', 2, { freq: 'custom', days: [6], every: 1 }],
+  ['Nettoyer le lavabo et les miroirs', 'Salle de bain', 1, { freq: 'custom', days: [3], every: 1 }],
+  ['Nettoyer les toilettes', 'Toilettes', 1, { freq: 'custom', days: [3, 6], every: 1 }],
+  ['Ranger l\'entrée', 'Entrée', 1, { freq: 'custom', days: [0], every: 1 }],
+  ['Faire une lessive', 'Linge', 1, { freq: 'custom', days: [1, 4], every: 1 }],
+  ['Étendre le linge', 'Linge', 1, { freq: 'custom', days: [1, 4], every: 1 }],
+  ['Plier et ranger le linge', 'Linge', 1, { freq: 'custom', days: [2, 5], every: 1 }],
+  ['Sortir les poubelles', 'Entretien général', 1, { freq: 'custom', days: [0, 2, 4], every: 1 }],
+  ['Nettoyer les filtres des appareils', 'Entretien général', 2, { freq: 'quarterly' }],
+  ['Faire les courses', 'Courses', 3, { freq: 'custom', days: [6], every: 1 }],
+];
+async function addStarterChores() {
+  const today = ymd(new Date());
+  const have = new Set([...S.tasks.values()].filter((t) => isChore(t) && (!untilOf(t) || untilOf(t) >= today)).map((t) => titleOf(t).toLocaleLowerCase('fr')));
+  const todo = STARTER_CHORES.filter(([n]) => !have.has(n.toLocaleLowerCase('fr')));
+  if (!todo.length) { toast('Toutes les tâches de départ sont déjà là'); return; }
+  const ok = await confirmDialog(`Ajouter ${todo.length} tâches de ménage ?`,
+    'Aspirateur, vaisselle, salle de bain, linge, poubelles… avec une fréquence et une durée déjà réglées. Elles arrivent « à attribuer » : touchez ensuite une case pour dire qui s\'en occupe. Tout reste modifiable.',
+    'Ajouter');
+  if (!ok) return;
+  const b = writeBatch(db);
+  const stamp = { updatedAt: serverTimestamp(), updatedBy: S.uid };
+  const now = Date.now();
+  todo.forEach(([title, room, effort, repeat], i) => {
+    b.set(doc(collection(db, 'tasks')), {
+      title, category: 'menage', assignee: S.uid, free: true, room, effort, rotate: false,
+      date: today, repeat, time: '', comment: '', private: false, completions: {}, deleted: false,
+      createdBy: S.uid, createdAt: now + i, ...stamp, v: DATA_VERSION,
+    });
+  });
+  try {
+    await track(b.commit());
+    toast(`${todo.length} tâches ajoutées. Touchez une case pour les attribuer.`);
+  } catch (e) {
+    toast('Ajout refusé. Vérifiez que les nouvelles règles de sécurité sont bien publiées dans Firebase.');
+  }
 }
 
 // Case vide : attribuer. Case colorée : un toucher ouvre la fiche, deux touchers rapides retirent l'attribution.
