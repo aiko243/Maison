@@ -16,7 +16,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '3.8.3';
+const APP_VERSION = '3.9.0';
 const DATA_VERSION = 1;          // version du format des données (on ne fait qu'ajouter, jamais effacer)
 const BACKUP_KEEP_DAYS = 35;     // copies en ligne conservées ~5 semaines
 const MAX_BACKUP_CHARS = 900000; // limite Firestore : 1 Mo par document
@@ -560,6 +560,16 @@ const fMonthOnly = new Intl.DateTimeFormat('fr-FR', { month: 'long' });
 const fMonthShort = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: 'numeric' });
 const WEEKDAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
+// Le ménage d'un jour, résumé en une ligne qui mène à l'onglet Ménage
+function choreLine(list, ds) {
+  const chores = list.filter(isChore);
+  if (!chores.length) return null;
+  const done = chores.filter((t) => isDone(t, ds)).length;
+  return h('button', { type: 'button', class: 'chore-line', onclick: () => setView('menage') },
+    h('span', { text: `Ménage : ${chores.length} tâche${chores.length > 1 ? 's' : ''}${done ? `, ${done} faite${done > 1 ? 's' : ''}` : ''}` }),
+    h('span', { 'aria-hidden': 'true', text: '›' }));
+}
+
 function renderMonth() {
   const first = S.monthStart;
   const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
@@ -575,7 +585,7 @@ function renderMonth() {
   const cells = [];
   for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) {
     const ds = ymd(d);
-    const list = byDay.get(ds) || [];
+    const list = (byDay.get(ds) || []).filter((t) => !isChore(t));
     const out = d.getMonth() !== first.getMonth();
     cells.push(h('button', {
       type: 'button',
@@ -596,12 +606,13 @@ function renderMonth() {
 
   // Détail du jour choisi, sous le calendrier
   const sel = parseYmd(S.selDay);
-  const selList = byDay.get(S.selDay) || [];
+  const selAll = byDay.get(S.selDay) || [];
+  const selList = selAll.filter((t) => !isChore(t));
   const detail = h('section', { class: `day mdetail${S.selDay < today ? ' is-past' : ''}` },
     dayHead(`${cap(fWeekday.format(sel))} ${sel.getDate()} ${fMonthOnly.format(sel)}`, S.selDay, false),
-    selList.length
-      ? h('ul', { class: 'bullets' }, selList.map((t) => bulletRow(t, S.selDay)))
-      : h('p', { class: 'empty-line', text: 'rien de prévu ce jour-là' }));
+    selList.length ? h('ul', { class: 'bullets' }, selList.map((t) => bulletRow(t, S.selDay))) : null,
+    choreLine(selAll, S.selDay),
+    !selAll.length ? h('p', { class: 'empty-line', text: 'rien de prévu ce jour-là' }) : null);
 
   // Répartition du mois : combien pour chacun, et combien sont faits
   const inMonth = tasksByDay(ymd(first), ymd(last));
@@ -618,7 +629,6 @@ function renderMonth() {
     h('div', { class: 'mweek', 'aria-hidden': 'true' }, WEEKDAY_LETTERS.map((l) => h('span', { text: l }))),
     h('div', { class: 'mgrid' }, cells),
     detail,
-    summary,
   );
 }
 
@@ -660,6 +670,11 @@ function whoLabel(assignee) { return assignee === 'both' ? 'Ensemble' : nameOf(a
 
 // Filtre du calendrier : Tous, ou le calendrier d'une personne
 function renderLegend() {
+  // Filtres retirés : l'agenda montre tout, le ménage est résumé par jour
+  S.filter = 'all';
+  $('#legend').hidden = true;
+  return;
+  // eslint-disable-next-line no-unreachable
   const keys = orderedUids();
   if (S.filter !== 'all' && !keys.includes(S.filter)) S.filter = 'all';
   $('#legend').replaceChildren(
@@ -862,12 +877,13 @@ function renderWeek() {
   for (let i = 0; i < 7; i++) {
     const date = addDays(start, i);
     const ds = ymd(date);
-    const list = byDay.get(ds) || [];
+    const all = byDay.get(ds) || [];
+    const list = all.filter((t) => !isChore(t));
     days.push(h('section', { class: `day${ds === today ? ' is-today' : ''}${ds < today ? ' is-past' : ''}` },
       dayHead(`${cap(fWeekday.format(date))} ${date.getDate()}`, ds, ds === today),
-      list.length
-        ? h('ul', { class: 'bullets' }, list.map((t) => bulletRow(t, ds)))
-        : h('p', { class: 'empty-line', text: 'rien de prévu' })));
+      list.length ? h('ul', { class: 'bullets' }, list.map((t) => bulletRow(t, ds))) : null,
+      choreLine(all, ds),
+      !list.length && !all.length ? h('p', { class: 'empty-line', text: 'rien de prévu' }) : null));
   }
   $('#week').replaceChildren(...days);
 }
@@ -1167,7 +1183,7 @@ function openTask(t, dateStr) {
   S.lockOn = priv;
   $('#task-date').value = t ? t.date : (dateStr || ymd(new Date()));
   $('#task-time').value = t ? timeOf(t) : '';
-  renderCats(t ? catOf(t) : (S.view === 'shop' ? 'courses' : 'menage'));
+  renderCats(t ? catOf(t) : 'rdv');
   renderWho(t ? t.assignee : S.uid);
   renderRepeat(t ? freqOf(t) : '');
   renderLock();
@@ -1178,6 +1194,11 @@ function openTask(t, dateStr) {
   $('#task-comment-toggle').hidden = hasComment;
   $('#task-delete').hidden = !t;
   $('#task-error').hidden = true;
+  // Les options rares restent repliées, sauf si cette entrée en utilise déjà
+  const usesMore = !!t && (!!freqOf(t) || hasComment || catOf(t) !== 'rdv');
+  $('#task-more').hidden = !usesMore;
+  $('#task-more-toggle').hidden = usesMore;
+  $('#task-shortcuts').hidden = true;
   $('#task-sheet').showModal();
 }
 
@@ -1427,17 +1448,18 @@ function renderHome() {
   const now = new Date();
   const today = ymd(now);
   const me = S.members[S.uid];
+  const mineOn = (t, ds) => { const w = assigneeOn(t, ds); return w === S.uid || w === 'both'; };
 
-  // --- Ma journée (moi + ce qu'on fait à deux) ---
-  const todayList = (tasksByDay(today, today).get(today) || []).filter(isMine);
-  const doneToday = todayList.filter((t) => isDone(t, today)).length;
+  // --- Pour moi : ce qui est en retard, puis aujourd'hui ---
+  const todayList = (tasksByDay(today, today).get(today) || []).filter((t) => mineOn(t, today));
   const yesterday = ymd(addDays(now, -1));
   const overdue = [];
   const lastMissed = new Map();
   const past = tasksByDay(ymd(addDays(now, -14)), yesterday);
   for (const [ds, list] of [...past.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const t of list) {
-      if (!isMine(t) || isDone(t, ds) || !canEdit(t)) continue;
+      if (!mineOn(t, ds) || isDone(t, ds) || !canEdit(t)) continue;
+      if (statusOf(t, ds, today) !== 'late') continue;
       const freq = freqOf(t);
       if (!freq) overdue.push([t, ds]);
       // Ce qui se répète : seulement le dernier oubli, et pas le quotidien (ça revient demain)
@@ -1447,68 +1469,78 @@ function renderHome() {
   const todayIds = new Set(todayList.map((t) => t.id));
   for (const [id, pair] of lastMissed) if (!todayIds.has(id)) overdue.push(pair);
   overdue.sort((a, b) => (a[1] < b[1] ? -1 : 1));
-  const lateText = (ds) => (ds === yesterday ? 'pas fait hier' : `pas fait ${fWeekday.format(parseYmd(ds))}`);
+  const lateText = (ds) => (ds === yesterday ? 'en retard depuis hier' : `en retard depuis ${fWeekday.format(parseYmd(ds))}`);
 
-  const left = todayList.length - doneToday;
-  const next = todayList.find((t) => !isDone(t, today) && timeOf(t));
-  let summary;
-  if (!todayList.length) summary = 'rien de prévu pour toi aujourd\'hui.';
-  else if (!left) summary = 'tout est fait pour aujourd\'hui.';
-  else summary = `encore ${left} chose${left > 1 ? 's' : ''} à faire.${next ? ` Prochain : ${titleOf(next)} à ${timeOf(next)}.` : ''}`;
+  const todo = todayList.filter((t) => !isDone(t, today));
+  const done = todayList.filter((t) => isDone(t, today));
+  const left = todo.length + overdue.length;
+  const next = todo.find((t) => timeOf(t));
+  const hello = me?.name ? `Bonjour ${me.name}.` : 'Bonjour.';
+  let lead;
+  if (!todayList.length && !overdue.length) lead = `${hello} Rien de prévu pour toi aujourd'hui.`;
+  else if (!left) lead = `${hello} Tout est fait pour aujourd'hui.`;
+  else lead = `${hello} Il te reste ${left} chose${left > 1 ? 's' : ''}${overdue.length ? `, dont ${overdue.length} en retard` : ''}.${next ? ` Prochain : ${titleOf(next)} à ${timeOf(next)}.` : ''}`;
 
-  const monday = mondayOf(now);
-  const head = h('div', { class: 'home-head' },
-    h('h1', { class: 'hh-day', text: cap(fLongDay.format(now)) }),
-    h('div', { class: 'hh-week', 'aria-hidden': 'true' },
-      WEEKDAY_LETTERS.map((l, i) => {
-        const d = addDays(monday, i);
-        return h('span', { class: ymd(d) === today ? 'is-today' : null }, h('small', { text: l }), h('b', { text: d.getDate() }));
-      })));
-  const greet = h('p', { class: 'greet', text: `${me?.name ? `Bonjour ${me.name}` : 'Bonjour'}, ${summary}` });
+  const meta = (t, ds) => (isChore(t) ? { noCat: true, noFreq: true, when: [roomOf(t), fmtMin(minutesOf(t, ds))].filter(Boolean).join(', ') } : { noFreq: true });
+  const rows = [
+    ...overdue.map(([t, ds]) => taskRow(t, ds, { ...meta(t, ds), who: assigneeOn(t, ds), noDots: true, when: '', late: lateText(ds) })),
+    ...todo.map((t) => taskRow(t, today, { ...meta(t, today), who: assigneeOn(t, today), noDots: true })),
+    ...done.map((t) => taskRow(t, today, { ...meta(t, today), who: assigneeOn(t, today), noDots: true })),
+  ];
+  const myBlock = block('Pour toi aujourd\'hui', left ? h('span', { class: 'count', text: `${left} à faire` }) : null,
+    rows.length ? h('ul', { class: 'rows' }, rows) : h('p', { class: 'empty', text: 'Rien de prévu. Profite.' }));
 
-  const myDay = block('Aujourd\'hui',
-    todayList.length ? h('span', { class: 'count', text: `${doneToday} / ${todayList.length}` }) : null,
-    todayList.length ? taskList(todayList, today, 'home') : h('p', { class: 'empty', text: 'Rien de prévu. Profite.' }),
-    overdue.length ? h('ul', { class: 'rows' }, overdue.map(([t, ds]) => taskRow(t, ds, { late: lateText(ds) }))) : null);
-
-  // --- Côté de l'autre ---
+  // --- Pour l'autre : juste où il en est ---
   const other = otherUid();
   let otherBlock = null;
   if (other) {
-    const list = (tasksByDay(today, today).get(today) || []).filter((t) => t.assignee === other);
-    otherBlock = block(`Côté ${nameOf(other)}`, h('i', { class: 'dot-p', vars: { '--c': colorOf(other) } }),
-      list.length ? h('ul', { class: 'rows' }, list.map((t) => {
-        const done = isDone(t, today);
-        return h('li', { class: `row simple${done ? ' is-done' : ''}${isPrivate(t) ? ' is-private' : ''}` },
-          h('button', { type: 'button', class: 'row-main', onclick: () => openOrExplain(t) },
-            h('span', { class: 'row-title', text: titleOf(t) })),
-          timeOf(t) ? h('span', { class: 'row-time', text: timeOf(t) }) : null);
-      })) : h('p', { class: 'empty', text: 'Rien de prévu aujourd\'hui.' }));
+    const list = (tasksByDay(today, today).get(today) || []).filter((t) => assigneeOn(t, today) === other);
+    if (list.length) {
+      otherBlock = block(`Pour ${nameOf(other)}`, null, h('ul', { class: 'rows' }, list.map((t) => {
+        const d = isDone(t, today);
+        return h('li', { class: `row simple other-row${d ? ' is-done' : ''}${isPrivate(t) ? ' is-private' : ''}` },
+          h('i', { class: 'dot-p', vars: { '--c': colorOf(other) } }),
+          h('button', { type: 'button', class: 'row-main', onclick: () => openOrExplain(t) }, h('span', { class: 'row-title', text: titleOf(t) })),
+          h('span', { class: `other-state${d ? ' ok' : ''}`, text: timeOf(t) && !d ? timeOf(t) : d ? 'fait' : 'à faire' }));
+      })));
+    }
   }
 
-  // --- Répartition de la semaine ---
-  const wStart = mondayOf(now);
-  const week = tasksByDay(ymd(wStart), ymd(addDays(wStart, 6)));
-  const stats = [...orderedUids(), 'both'].map((k) => {
-    let total = 0, done = 0;
-    for (const [ds, list] of week) for (const t of list) if (t.assignee === k) { total++; if (isDone(t, ds)) done++; }
-    return { k, total, done };
-  }).filter((x) => x.k !== 'both' || x.total);
-  const recap = block('Cette semaine', null, recapList(stats));
+  // --- Liste de courses, d'un coup d'œil ---
+  const items = [...S.shopping.values()].filter((it) => !it.done && !it.deleted);
+  const shopCard = h('button', { type: 'button', class: 'home-card', onclick: () => setView('shop') },
+    h('span', { class: 'home-card-label', text: 'Liste de courses' }),
+    h('b', { text: items.length ? `${items.length} article${items.length > 1 ? 's' : ''}` : 'Rien à acheter' }),
+    items.length ? h('small', { text: items.slice(0, 3).map((it) => it.text).join(', ') + (items.length > 3 ? '…' : '') }) : null);
 
-  // --- Rappels ---
+  // --- À retenir : les rappels à cocher ---
   const notes = [...S.notes.values()].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-  const reminders = notes.filter((n) => n.kind === 'reminder').sort((a, b) => Number(a.done) - Number(b.done));
-  const doneCount = reminders.filter((n) => n.done).length;
-  const reminderBlock = block('Rappels',
-    doneCount ? h('button', { type: 'button', class: 'link-btn', onclick: clearDoneReminders, text: 'Effacer les faits' }) : null,
-    reminders.length ? h('ul', { class: 'rows' }, reminders.map((n) => h('li', { class: `row simple${n.done ? ' is-done' : ''}` },
-      h('button', {
-        type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(!!n.done),
-        'aria-label': `${n.text} : ${n.done ? 'fait' : 'à faire'}`,
-        onclick: () => updateNote(n, { done: !n.done }),
-      }),
-      h('button', { type: 'button', class: 'note-text', onclick: () => openNote(n), text: n.text })))) : null,
+  const reminders = notes.filter((n) => n.kind === 'reminder');
+  const open = reminders.filter((n) => !n.done);
+  const doneR = reminders.filter((n) => n.done);
+  const shared = notes.filter((n) => n.kind === 'note').reverse();
+  const remRow = (n) => h('li', { class: `row simple${n.done ? ' is-done' : ''}` },
+    h('button', {
+      type: 'button', class: 'check', role: 'checkbox', 'aria-checked': String(!!n.done),
+      'aria-label': `${n.text} : ${n.done ? 'fait' : 'à faire'}`,
+      onclick: () => updateNote(n, { done: !n.done }),
+    }),
+    h('button', { type: 'button', class: 'note-text', onclick: () => openNote(n), text: n.text }));
+  // --- Codes et notes : digicodes, mots de passe partagés, infos utiles ---
+  const copy = async (n) => {
+    try { await navigator.clipboard.writeText(n.text); toast('Copié'); } catch { openNote(n); }
+  };
+  const notesBlock = block('Codes et notes',
+    h('button', { type: 'button', class: 'link-btn', onclick: () => openNote(null), text: '+ Ajouter' }),
+    shared.length ? h('ul', { class: 'notes' }, shared.map((n) => h('li', { class: 'note-line' },
+      h('button', { type: 'button', class: 'note', onclick: () => openNote(n) },
+        h('span', { class: 'note-body', text: n.text }),
+        h('span', { class: 'note-meta', text: `${nameOf(n.createdBy)}, ${fDayMonth.format(new Date(n.createdAt || Date.now()))}` })),
+      h('button', { type: 'button', class: 'icon-btn small note-copy', 'aria-label': `Copier : ${n.text.slice(0, 40)}`, onclick: () => copy(n) }, copyIcon()))))
+      : h('p', { class: 'empty', text: 'Code de l\'immeuble, Netflix, wifi… pour ne plus les chercher.' }));
+  const keepBlock = block('À retenir',
+    doneR.length ? h('button', { type: 'button', class: 'link-btn', onclick: clearDoneReminders, text: 'Effacer les faits' }) : null,
+    open.length || doneR.length ? h('ul', { class: 'rows' }, [...open.map(remRow), ...doneR.map(remRow)]) : null,
     h('form', { class: 'quick-add', onsubmit: (e) => {
       e.preventDefault();
       const input = e.target.querySelector('input');
@@ -1517,19 +1549,39 @@ function renderHome() {
       createNote('reminder', text);
       input.value = '';
     } },
-    h('input', { type: 'text', maxlength: 200, placeholder: 'Ajouter un rappel…', 'aria-label': 'Nouveau rappel', enterkeyhint: 'done' }),
-    h('button', { type: 'submit', class: 'icon-btn', 'aria-label': 'Ajouter le rappel' }, plusIcon())));
+    h('input', { type: 'text', maxlength: 200, placeholder: 'Un rappel, à cocher une fois fait…', 'aria-label': 'Ajouter un rappel', enterkeyhint: 'done' }),
+    h('button', { type: 'submit', class: 'icon-btn', 'aria-label': 'Ajouter' }, plusIcon())));
 
-  // --- Notes partagées ---
-  const shared = notes.filter((n) => n.kind === 'note').reverse();
-  const notesBlock = block('Notes',
-    h('button', { type: 'button', class: 'link-btn', onclick: () => openNote(null), text: '+ Note' }),
-    shared.length ? h('ul', { class: 'notes' }, shared.map((n) => h('li', {}, h('button', { type: 'button', class: 'note', onclick: () => openNote(n) },
-      h('span', { class: 'note-body', text: n.text }),
-      h('span', { class: 'note-meta', text: `${nameOf(n.createdBy)} · ${fDayMonth.format(new Date(n.createdAt || Date.now()))}` })))))
-      : h('p', { class: 'empty', text: 'Codes, idées, infos utiles à partager.' }));
+  $('#home').replaceChildren(
+    h('div', { class: 'home-head' }, h('h1', { class: 'hh-day', text: cap(fLongDay.format(now)) })),
+    h('p', { class: 'greet', text: lead }),
+    myBlock, otherBlock, shopCard, keepBlock, notesBlock,
+  );
+}
 
-  $('#home').replaceChildren(head, greet, myDay, otherBlock, recap, reminderBlock, notesBlock);
+function copyIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '18'); svg.setAttribute('height', '18'); svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M9 9h10v11H9zM5 15V4h10');
+  p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '1.6'); p.setAttribute('stroke-linejoin', 'round');
+  svg.append(p);
+  return svg;
+}
+
+// ---------- Le bouton + de l'accueil : choisir quoi ajouter ----------
+function openAdd() { $('#add-sheet').showModal(); }
+function addChoice(kind) {
+  $('#add-sheet').close();
+  if (kind === 'chore') openChore(null);
+  else if (kind === 'event') openTask(null, ymd(new Date()));
+  else if (kind === 'note') openNote(null);
+  else if (kind === 'course') { setView('shop'); setTimeout(() => $('#shop .quick-add input')?.focus(), 80); }
+  else if (kind === 'spend') {
+    setView('budget');
+    setTimeout(() => { const f = $('#budget .money-add input'); f?.scrollIntoView({ block: 'center' }); f?.focus(); }, 120);
+  }
 }
 
 // =====================================================================
@@ -1564,14 +1616,14 @@ function renderMenage() {
   let sub = S.choreView || 'week';
   if (!['week', 'table', 'history'].includes(sub)) sub = 'week';
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Affichage' },
-    [['week', 'Semaine'], ['table', 'Tableau'], ['history', 'Historique']].map(([v, label]) => h('button', {
-      type: 'button', 'aria-pressed': String(sub === v), onclick: () => { S.choreView = v; renderMenage(); }, text: label,
+    [['week', 'Cette semaine'], ['table', 'Qui fait quoi']].map(([v, label]) => h('button', {
+      type: 'button', 'aria-pressed': String(sub === v || (v === 'week' && sub === 'history')), onclick: () => { S.choreView = v; renderMenage(); }, text: label,
     })));
   const body = sub === 'table' ? tableView() : sub === 'history' ? historyView() : weekView();
   $('#menage').replaceChildren(...[pageTitle('Ménage'), seg, ...body].filter(Boolean));
 }
 
-// ---------- Semaine : où on en est, en quelques secondes ----------
+// ---------- Cette semaine : où on en est, et ce qu'il reste ----------
 function weekView() {
   const now = new Date();
   const today = ymd(now);
@@ -1582,7 +1634,7 @@ function weekView() {
   const done = items.filter(isD);
   const left = items.length - done.length;
   const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
-  const lead = !items.length ? 'Rien de prévu cette semaine. Remplissez le tableau pour commencer.'
+  const lead = !items.length ? 'Rien de prévu cette semaine.'
     : !left ? `Tout est fait : ${plural(items.length, 'tâche')} cette semaine.`
       : `${plural(done.length, 'tâche')} sur ${items.length}, il en reste ${left}.`;
   // Une case par tâche : les faites d'abord, à la couleur de qui les a faites
@@ -1590,41 +1642,43 @@ function weekView() {
   const segs = [...done.map((x) => doer(x)), ...Array(left).fill(null)];
   const people = [...orderedUids(), 'both'].map((k) => {
     const mine = items.filter((x) => x.who === k);
-    return { k, total: mine.length, done: mine.filter(isD).length, min: mine.reduce((a, x) => a + minutesOf(x.t, x.ds), 0) };
-  }).filter((p) => p.total || p.k !== 'both');
+    return { k, total: mine.length, done: mine.filter(isD).length };
+  }).filter((p) => p.total);
   const card = h('section', { class: 'wk-card' },
-    h('div', { class: 'wk-top' }, h('h2', { text: `Semaine du ${monday.getDate()} au ${sunday.getDate()} ${fMonthOnly.format(sunday)}` }), h('span', { text: fWeekday.format(now) })),
     h('p', { class: 'wk-lead', text: lead }),
     items.length ? h('div', { class: 'wk-segs', 'aria-hidden': 'true' }, segs.map((k) => h('span', { class: k ? 'on' : null, vars: k && k !== 'both' ? { '--c': colorOf(k) } : {} }))) : null,
-    h('div', { class: 'wk-people' }, people.map((p) => h('div', { class: 'wk-person' },
-      h('div', { class: 'wk-person-name' }, whoDots(p.k), whoName(p.k)),
-      h('div', { class: 'wk-person-count' }, String(p.done), h('small', { text: ` / ${p.total}` })),
-      h('div', { class: 'wk-person-time', text: p.total ? `${fmtMin(p.min)} prévues` : 'rien de prévu' })))));
+    people.length ? h('div', { class: 'wk-legend' }, people.map((p) => h('span', {}, whoDots(p.k), `${p.k === 'both' ? 'À deux' : nameOf(p.k)} ${p.done} / ${p.total}`))) : null);
 
-  // En retard : depuis deux semaines, la dernière occurrence oubliée de chaque tâche
+  // Il reste : les retards (depuis deux semaines) puis la semaine, dans l'ordre
   const lateMap = new Map();
   for (const x of choreItems(ymd(addDays(monday, -14)), ymd(addDays(now, -1)))) {
     if (canEdit(x.t) && statusOf(x.t, x.ds, today) === 'late') lateMap.set(x.t.id, x);
   }
   const late = [...lateMap.values()];
-  const meta = (x) => [roomOf(x.t), fmtMin(minutesOf(x.t, x.ds)), x.who === 'both' ? 'ensemble' : ''].filter(Boolean).join(', ');
-  const todayItems = items.filter((x) => x.ds === today);
-  const todayLeft = todayItems.filter((x) => !isD(x)).length;
-  const next = items.filter((x) => x.ds > today && !isD(x));
-
+  const lateKeys = new Set(late.map((x) => `${x.t.id}|${x.ds}`));
+  const rest = items.filter((x) => !isD(x) && !lateKeys.has(`${x.t.id}|${x.ds}`) && x.ds >= today);
+  const whoTxt = (x) => (x.who === 'both' ? 'à deux' : nameOf(x.who));
+  const dayTxt = (ds) => (ds === today ? 'Aujourd\'hui' : cap(fWeekday.format(parseYmd(ds))));
+  const rows = [
+    ...late.map((x) => taskRow(x.t, x.ds, { who: x.who, noCat: true, noFreq: true, noDots: true, late: `En retard, prévu ${fWeekday.format(parseYmd(x.ds))}, ${whoTxt(x)}` })),
+    ...rest.map((x) => taskRow(x.t, x.ds, { who: x.who, noCat: true, noFreq: true, noDots: true, when: `${dayTxt(x.ds)}, ${whoTxt(x)}` })),
+  ];
+  const key = `menage-done-${ymd(monday)}`;
+  const open = S.showDone.has(key);
+  const doneList = items.filter(isD).sort((a, b) => (a.ds < b.ds ? 1 : -1));
   return [card,
-    late.length ? h('section', { class: 'block' },
-      h('div', { class: 'block-head' }, h('h2', { class: 'label late-label', text: 'En retard' }), h('span', { class: 'count', text: String(late.length) })),
-      h('div', { class: 'block-body' }, h('ul', { class: 'rows' }, late.map((x) => taskRow(x.t, x.ds, {
-        who: x.who, noCat: true, noFreq: true, noDots: true, late: `prévu ${fDayNum(x.ds)}, ${whoName(x.who)}`,
-      }))))) : null,
-    block('Aujourd\'hui', todayItems.length ? h('span', { class: 'count', text: todayLeft ? `${todayLeft} à faire` : 'tout est fait' }) : null,
-      todayItems.length ? h('ul', { class: 'rows' }, todayItems.map((x) => taskRow(x.t, x.ds, { who: x.who, noCat: true, noFreq: true, when: meta(x) })))
-        : h('p', { class: 'empty', text: 'Rien de prévu aujourd\'hui.' })),
-    next.length ? block('Ensuite', null, h('ul', { class: 'rows' }, next.slice(0, 12).map((x) => h('li', { class: 'next-row' },
-      h('span', { class: 'next-day', text: cap(fWeekday.format(parseYmd(x.ds))) }),
-      h('span', { class: 'next-name', text: titleOf(x.t) }),
-      whoDots(x.who))))) : null,
+    h('section', { class: 'block' },
+      h('div', { class: 'block-head' }, h('h2', { class: 'label', text: 'Il reste' }), rows.length ? h('span', { class: 'count', text: String(rows.length) }) : null),
+      h('div', { class: 'block-body' },
+        rows.length ? h('ul', { class: 'rows' }, rows) : h('p', { class: 'empty', text: items.length ? 'Tout est fait cette semaine.' : 'Remplissez « Qui fait quoi » pour commencer.' }),
+        doneList.length ? h('button', {
+          type: 'button', class: 'done-toggle', 'aria-expanded': String(open),
+          onclick: () => { if (open) S.showDone.delete(key); else S.showDone.add(key); renderMenage(); },
+          text: open ? 'Masquer ce qui est fait' : `Afficher ce qui est fait (${doneList.length})`,
+        }) : null,
+        doneList.length && open ? h('ul', { class: 'rows' }, doneList.map((x) => taskRow(x.t, x.ds, { who: x.who, noCat: true, noFreq: true, noDots: true, when: `${dayTxt(x.ds)}, ${whoTxt(x)}` }))) : null)),
+    h('button', { type: 'button', class: 'tb-add hist-link', onclick: () => { S.choreView = 'history'; renderMenage(); } },
+      h('b', { text: 'Voir ce qui a été fait' }), h('small', { text: 'Historique et répartition du mois' })),
   ];
 }
 
@@ -1668,7 +1722,7 @@ function tableView() {
       }));
   };
   const out = [
-    h('p', { class: 'tb-hint', text: 'Case vide : un toucher pour attribuer. Case colorée : un toucher pour modifier la tâche, deux touchers rapides pour retirer l\'attribution.' }),
+    h('p', { class: 'tb-hint', text: 'Touchez une case pour dire qui s\'en occupe. Deux fois pour la vider.' }),
     head,
     ...[...groups.entries()].filter(([, list]) => list.length).map(([r, list]) => h('section', { class: 'tb-group' },
       h('h2', { class: 'tb-room', text: r || 'Sans pièce' }),
@@ -1847,7 +1901,8 @@ function historyView() {
     h('h3', { class: 'hist-day', text: ds === today ? 'Aujourd\'hui' : cap(fDayNum(ds)) }),
     h('div', { class: 'block-body' }, h('ul', { class: 'rows' }, list.map(line))),
   ]).flat();
-  return [nav, filters, sum, ...(days.length ? days : [h('p', { class: 'empty', text: 'Rien à afficher pour ce mois avec ces filtres.' })])];
+  const back = h('button', { type: 'button', class: 'link-btn hist-back', onclick: () => { S.choreView = 'week'; renderMenage(); }, text: '‹ Retour à la semaine' });
+  return [back, nav, filters, sum, ...(days.length ? days : [h('p', { class: 'empty', text: 'Rien à afficher pour ce mois avec ces filtres.' })])];
 }
 
 // ---------- Bibliothèque de tâches ----------
@@ -2421,7 +2476,7 @@ function clearDoneReminders() {
 function openNote(n) {
   S.editingNote = n;
   const kind = n ? n.kind : 'note';
-  $('#note-title').textContent = n ? (kind === 'note' ? 'Note partagée' : 'Rappel') : 'Nouvelle note';
+  $('#note-title').textContent = n ? (kind === 'note' ? 'Code ou note' : 'Rappel') : 'Code ou note';
   $('#note-text').value = n ? n.text : '';
   $('#note-text').maxLength = kind === 'note' ? 2000 : 200;
   $('#note-delete').hidden = !n;
@@ -3261,6 +3316,7 @@ function bindUi() {
   $('#menu-btn').addEventListener('click', openMenu);
   $('#fab').addEventListener('click', () => {
     const today = new Date();
+    if (S.view === 'home') { openAdd(); return; }
     if (S.view === 'month') { openTask(null, S.selDay); return; }
     if (S.view === 'menage') { openChore(null); return; }
     if (S.view !== 'week') { openTask(null, ymd(today)); return; }
@@ -3271,6 +3327,9 @@ function bindUi() {
 
   // Fiche tâche
   $('#task-form').addEventListener('submit', saveTask);
+  $('#task-more-toggle').addEventListener('click', () => { $('#task-more').hidden = false; $('#task-more-toggle').hidden = true; });
+  document.querySelectorAll('#add-sheet [data-add]').forEach((b) => b.addEventListener('click', () => addChoice(b.dataset.add)));
+  $('#add-close').addEventListener('click', () => $('#add-sheet').close());
   $('#task-date').addEventListener('change', updateRepeatHint);
   $('#task-repeat').addEventListener('change', updateRepeatHint);
   $('#task-comment-toggle').addEventListener('click', () => {
@@ -3306,7 +3365,7 @@ function bindUi() {
     if (ok) { $('#menu-sheet').close(); signOut(auth); }
   });
 
-  [$('#task-sheet'), $('#menu-sheet'), $('#actions-dialog'), $('#stores-dialog'), $('#library-dialog')].forEach(closeOnBackdrop);
+  [$('#task-sheet'), $('#menu-sheet'), $('#actions-dialog'), $('#stores-dialog'), $('#library-dialog'), $('#add-sheet')].forEach(closeOnBackdrop);
 
   // Au retour sur l'app (le lendemain par exemple) : on revient à aujourd'hui et on refait la copie du jour si besoin
   let hiddenAt = 0;

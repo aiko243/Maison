@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.8.3">
-  <script src="theme-init.js?v=3.8.3"></script>
-  <script type="module" src="app.js?v=3.8.3"></script>
+  <link rel="stylesheet" href="style.css?v=3.9.0">
+  <script src="theme-init.js?v=3.9.0"></script>
+  <script type="module" src="app.js?v=3.9.0"></script>
 </head>
 <body>
 
@@ -145,8 +145,8 @@
     </div>
 
     <nav class="tabs" aria-label="Onglets">
-      <button type="button" id="tab-home" aria-current="page"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V20h-5.5v-5.5h-5V20H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Accueil</span></button>
-      <button type="button" id="tab-cal"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Calendrier</span></button>
+      <button type="button" id="tab-home" aria-current="page"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V20h-5.5v-5.5h-5V20H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Aujourd'hui</span></button>
+      <button type="button" id="tab-cal"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Agenda</span></button>
       <button type="button" id="tab-menage"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M17.5 3.5l-4.5 8M7.5 12h8.5l1 8h-10.5zM10 16.5v3.5M13.5 16.5v3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Ménage</span></button>
       <button type="button" id="tab-shop"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9.5 7h10M9.5 12h10M9.5 17h10M4.5 7l1 1 2-2M4.5 12l1 1 2-2M4.5 17l1 1 2-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Listes</span></button>
       <button type="button" id="tab-budget"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4.5 7.5h13a2 2 0 0 1 2 2v9h-15a1 1 0 0 1-1-1v-11a2 2 0 0 1 2-2h10v3M15.5 13.5h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Budget</span></button>
@@ -174,9 +174,6 @@
       <p id="task-lock-note" class="hint"></p>
       <div class="shortcuts" id="task-shortcuts" role="group" aria-label="Raccourcis ménage"></div>
 
-      <span class="label">Catégorie</span>
-      <div class="opts" id="task-cat" role="radiogroup" aria-label="Catégorie"></div>
-
       <span class="label">Pour</span>
       <div class="opts" id="task-who" role="radiogroup" aria-label="Pour qui"></div>
 
@@ -190,17 +187,21 @@
           <input id="task-time" type="time">
         </label>
       </div>
-      <label class="field">
-        <span class="label">Répéter</span>
-        <select id="task-repeat"></select>
-      </label>
-      <small id="task-repeat-hint" class="hint" hidden></small>
-
-      <button type="button" class="btn-text left" id="task-comment-toggle">+ Ajouter un commentaire</button>
-      <label class="field" id="task-comment-field" hidden>
-        <span class="label">Commentaire</span>
-        <textarea id="task-comment" rows="2" maxlength="500" placeholder="Une précision…"></textarea>
-      </label>
+      <button type="button" class="btn-text left" id="task-more-toggle">Plus d'options</button>
+      <div id="task-more" hidden>
+        <span class="label">Catégorie</span>
+        <div class="opts" id="task-cat" role="radiogroup" aria-label="Catégorie"></div>
+        <label class="field">
+          <span class="label">Répéter</span>
+          <select id="task-repeat"></select>
+        </label>
+        <small id="task-repeat-hint" class="hint" hidden></small>
+        <button type="button" class="btn-text left" id="task-comment-toggle">+ Ajouter un commentaire</button>
+        <label class="field" id="task-comment-field" hidden>
+          <span class="label">Commentaire</span>
+          <textarea id="task-comment" rows="2" maxlength="500" placeholder="Une précision…"></textarea>
+        </label>
+      </div>
       <p id="task-error" class="form-error" role="alert" hidden></p>
       <div class="sheet-actions">
         <button type="button" class="btn-text danger" id="task-delete" hidden>Supprimer</button>
@@ -298,6 +299,24 @@
     </form>
   </dialog>
 
+  <!-- Le bouton + de l'accueil : choisir quoi ajouter -->
+  <dialog id="add-sheet" class="sheet">
+    <span class="grip" aria-hidden="true"></span>
+    <div class="sheet-head">
+      <h2>Ajouter</h2>
+      <button type="button" class="icon-btn" id="add-close" aria-label="Fermer">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+    </div>
+    <div class="add-grid">
+      <button type="button" class="add-opt" data-add="chore"><span class="add-ic ic-chore"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M17.5 3.5l-4.5 8M7.5 12h8.5l1 8h-10.5zM10 16.5v3.5M13.5 16.5v3.5" fill="none" stroke="#FBF9F6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b>Tâche de ménage</b><small>depuis la bibliothèque</small></button>
+      <button type="button" class="add-opt" data-add="event"><span class="add-ic ic-event"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4" fill="none" stroke="#FBF9F6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b>Rendez-vous</b><small>ou un événement</small></button>
+      <button type="button" class="add-opt" data-add="course"><span class="add-ic ic-course"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 6h2l2 10h9l2-7H8M10 20h.01M17 20h.01" fill="none" stroke="#FBF9F6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b>Course</b><small>à la liste</small></button>
+      <button type="button" class="add-opt" data-add="spend"><span class="add-ic ic-spend"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4.5 7.5h13a2 2 0 0 1 2 2v9h-15a1 1 0 0 1-1-1v-11a2 2 0 0 1 2-2h10v3" fill="none" stroke="#FBF9F6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b>Dépense ponctuelle</b><small>dans le budget du mois</small></button>
+      <button type="button" class="add-opt" data-add="note"><span class="add-ic ic-note"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 4h9l3 3v13H6zM9 11h6M9 15h4" fill="none" stroke="#FBF9F6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b>Code ou note</b><small>digicode, Netflix, wifi…</small></button>
+    </div>
+  </dialog>
+
   <!-- Réglages et sauvegardes -->
   <dialog id="menu-sheet" class="sheet">
     <span class="grip" aria-hidden="true"></span>
@@ -321,7 +340,7 @@
       <h3 class="label">Ménage</h3>
       <div class="row-btns">
         <button type="button" class="btn-secondary" id="starter-btn" hidden>Ajouter nos tâches de ménage</button>
-        <button type="button" class="btn-secondary" id="actions-btn">Raccourcis de ménage</button>
+        <button type="button" class="btn-secondary" id="actions-btn" hidden>Raccourcis de ménage</button>
       </div>
     </section>
 
@@ -435,7 +454,7 @@
   <dialog id="note-dialog" class="modal">
     <form id="note-form" novalidate>
       <h2 id="note-title">Note</h2>
-      <textarea id="note-text" rows="5" maxlength="2000"></textarea>
+      <textarea id="note-text" rows="5" maxlength="2000" placeholder="Immeuble : 4512B&#10;Wifi : maison-2024"></textarea>
       <div class="sheet-actions">
         <button type="button" class="btn-text danger" id="note-delete" hidden>Supprimer</button>
         <span class="spacer"></span>
