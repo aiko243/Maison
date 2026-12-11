@@ -18,9 +18,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3.7.0">
-  <script src="theme-init.js?v=3.7.0"></script>
-  <script type="module" src="app.js?v=3.7.0"></script>
+  <link rel="stylesheet" href="style.css?v=3.8.0">
+  <script src="theme-init.js?v=3.8.0"></script>
+  <script type="module" src="app.js?v=3.8.0"></script>
 </head>
 <body>
 
@@ -235,14 +235,12 @@
         <input type="checkbox" id="chore-rotate" role="switch">
       </label>
 
-      <label class="field">
-        <span class="label">Fréquence</span>
-        <select id="chore-freq"></select>
-      </label>
+      <span class="label">Fréquence</span>
+      <div class="opts" id="chore-freq" role="radiogroup" aria-label="Fréquence"></div>
       <div class="opts days" id="chore-days" role="group" aria-label="Jours de la semaine"></div>
-      <label class="switch-row" id="chore-every2-row">
-        <span>Une semaine sur deux</span>
-        <input type="checkbox" id="chore-every2" role="switch">
+      <label class="field" id="chore-sub-field">
+        <span class="label">Laquelle</span>
+        <select id="chore-sub"></select>
       </label>
       <label class="field" id="chore-date-field">
         <span class="label" id="chore-date-label">À partir du</span>
@@ -250,8 +248,13 @@
       </label>
       <p id="chore-hint" class="hint"></p>
 
-      <span class="label">Points de charge <span class="soft">(1 = rapide, 5 = gros travail)</span></span>
-      <div class="opts" id="chore-points" role="radiogroup" aria-label="Points de charge"></div>
+      <span class="label">Durée estimée</span>
+      <div class="opts dur" id="chore-points" role="radiogroup" aria-label="Durée estimée"></div>
+
+      <label class="switch-row toggle-card">
+        <span><b id="chore-active-title">Tâche active</b><small id="chore-active-text">Elle apparaît dans la semaine et le tableau.</small></span>
+        <input type="checkbox" id="chore-active" role="switch">
+      </label>
 
       <p id="chore-error" class="form-error" role="alert" hidden></p>
       <div class="sheet-actions">
@@ -279,7 +282,7 @@
       <input id="library-name" class="box-in" type="text" maxlength="80" placeholder="Ex. Détartrer la bouilloire" aria-label="Nom de la tâche" autocomplete="off">
       <div class="lib-row">
         <label class="field"><span class="label">Pièce</span><select id="library-room"></select></label>
-        <label class="field"><span class="label">Points</span><select id="library-points"></select></label>
+        <label class="field"><span class="label">Durée</span><select id="library-points"></select></label>
       </div>
       <p id="library-error" class="form-error" role="alert" hidden></p>
       <div class="sheet-actions">
