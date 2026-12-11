@@ -24,7 +24,7 @@
   --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   --tabbar: 64px;
   --r: 16px;
-  --both: #6E7F8C;      /* « Ensemble » : bleu-gris */
+  --both: #5E6670;      /* « Ensemble » : marron bleuté */
   --c-menage: #5F7A55; --c-rdv: #3F5F7A; --c-admin: #6B5B8A; --c-budget: #8F5A22; --c-sport: #456F6A; --c-courses: #8A4B3C;
   color-scheme: light;
 }
@@ -32,7 +32,7 @@
   :root:not([data-theme="light"]) {
     --bg: #161210; --paper: #221D19; --card: #221D19; --ink: #EEE6DC; --strong: #EEE6DC; --muted: #A39588;
     --faint: #6A5D52; --rule: #322A24; --sel: #2E2721; --field: #2A241F; --shade: rgba(0, 0, 0, .45);
-    --scrim: rgba(0, 0, 0, .55); --both: #A9B8C3; --accent: #C9A27E; --ok: #7FB98C; --warn: #D9A45A; --late: #E08A6A;
+    --scrim: rgba(0, 0, 0, .55); --both: #5E6670; --accent: #C9A27E; --ok: #7FB98C; --warn: #D9A45A; --late: #E08A6A;
     --c-menage: #9CBF8F; --c-rdv: #8FB0CF; --c-admin: #B2A3D1; --c-budget: #D9A06A; --c-sport: #8CC0BA; --c-courses: #D99A88;
     color-scheme: dark;
   }
@@ -40,7 +40,7 @@
 :root[data-theme="dark"] {
   --bg: #161210; --paper: #221D19; --card: #221D19; --ink: #EEE6DC; --strong: #EEE6DC; --muted: #A39588;
   --faint: #6A5D52; --rule: #322A24; --sel: #2E2721; --field: #2A241F; --shade: rgba(0, 0, 0, .45);
-  --scrim: rgba(0, 0, 0, .55); --both: #A9B8C3; --accent: #C9A27E; --ok: #7FB98C; --warn: #D9A45A; --late: #E08A6A;
+  --scrim: rgba(0, 0, 0, .55); --both: #5E6670; --accent: #C9A27E; --ok: #7FB98C; --warn: #D9A45A; --late: #E08A6A;
   --c-menage: #9CBF8F; --c-rdv: #8FB0CF; --c-admin: #B2A3D1; --c-budget: #D9A06A; --c-sport: #8CC0BA; --c-courses: #D99A88;
   color-scheme: dark;
 }
@@ -766,3 +766,13 @@ dialog::backdrop { background: var(--scrim); }
 .check.pop::before { animation: pop .32s cubic-bezier(.3, 1.6, .5, 1); }
 @keyframes pop { 0% { transform: scale(.7); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .check.pop::before { animation: none; } .tb-cell { transition: none; } }
+
+/* Couleurs des personnes : toujours les teintes foncées choisies, aussi en mode sombre,
+   avec une coche et des initiales claires par-dessus */
+:root[data-theme="dark"] :is(.dot-p, .mdots i, .check, .bl-mark, .share-bar span, .cell.on, .tb-cell.on, .wk-segs span.on, .hist-bar span) { --pc: var(--c, var(--both)) !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(.dot-p, .mdots i, .check, .bl-mark, .share-bar span, .cell.on, .tb-cell.on, .wk-segs span.on, .hist-bar span) { --pc: var(--c, var(--both)) !important; }
+}
+.check::after, .bl-mark::after, .cell.on.done::after { background: #FBF9F6; }
+.tb-cell.on, .share-bar span { color: #FBF9F6; }
+:root[data-theme="dark"] .cell.on:not(.done) { background: color-mix(in srgb, var(--pc) 55%, var(--paper)); }
